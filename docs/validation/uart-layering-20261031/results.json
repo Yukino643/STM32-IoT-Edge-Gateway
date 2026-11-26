@@ -1,0 +1,33 @@
+{
+  "target": "F407ZGT6_example",
+  "compiler": "Arm Compiler 6.23",
+  "keil_rebuild": {
+    "errors": 0,
+    "warnings": 0,
+    "code": 10832,
+    "ro_data": 524,
+    "rw_data": 36,
+    "zi_data": 2324
+  },
+  "host_tests": [
+    "30000 FIFO batch operations and wraparound",
+    "JY901S protocol and 1000 noise bursts",
+    "IT receive recovery and overflow",
+    "TX buffer lifetime and 500ms timeout",
+    "scheduler millisecond rollover",
+    "independent UART instances and PRIMASK restore"
+  ],
+  "hardware_validation": "not performed",
+  "usart1": "IT RX + external byte FIFO; IT TX",
+  "usart2": "RX circular DMA configured but not started; no wireless TX route",
+  "sha256": {
+    "hardware/ringbuffer/ringbuffer.c": "6ec8ce8cebc2a20c514df2a975aeaa39048f7c736d814183d63df2b5f59aca2c",
+    "hardware/ringbuffer/ringbuffer.h": "d7813d13902c498247509b89c2f956b2d99df501171f59286b916dfc367c48f6",
+    "hardware/uart/uart_stream.c": "506df68a08612b90e203fb69b795896a543ccb55d26979eb2cc29393aa5866ef",
+    "hardware/uart/uart_stream.h": "fb556ab75c09be45ab3f282cb6b00c5a5d798fffcf67d87008210c2757e737b3",
+    "APP/jy901s_app.c": "39243ddba28f4c55f6cff25ed6741af03e1be08630be2794293af4a3267ea134",
+    "APP/uart_app.c": "da492ea5d8b9fb011aa0a88e12427767f8d309f0c97f1b542ebbc15bac7d07cb",
+    "APP/scheduler.c": "b560f51aed6f9bb3f538a38d78526a9e97148d7d29ff2b1e50be3eeebde64a9c",
+    "Core/Src/main.c": "76d986ccd16f2c455ec3e40203e18e7b58abe371db2c491e30262fab47dc058a"
+  }
+}

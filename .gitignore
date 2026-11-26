@@ -1,0 +1,14 @@
+/APP/dtu_telemetry_local.h
+/backups/
+/MDK-ARM/F407ZGT6_example/
+/MDK-ARM/build/
+/MDK-ARM/.vscode/*.log
+/MDK-ARM/.vscode/*.lock
+*.uvguix.*
+*.axf
+*.hex
+*.o
+*.obj
+*.map
+*.elf
+*.log

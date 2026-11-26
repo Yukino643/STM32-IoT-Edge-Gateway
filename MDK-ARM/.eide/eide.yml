@@ -1,0 +1,422 @@
+version: "4.1"
+name: F407ZGT6_example
+type: ARM
+deviceName: null
+packDir: null
+srcDirs: []
+virtualFolder:
+  name: <virtual_root>
+  files: []
+  folders:
+    - name: Application
+      files: []
+      folders:
+        - name: MDK-ARM
+          files:
+            - path: startup_stm32f407xx.s
+          folders: []
+        - name: User
+          files: []
+          folders:
+            - name: Core
+              files:
+                - path: ../Core/Src/main.c
+                - path: ../Core/Src/gpio.c
+                - path: ../Core/Src/dma.c
+                - path: ../Core/Src/i2c.c
+                - path: ../Core/Src/usart.c
+                - path: ../Core/Src/stm32f4xx_it.c
+                - path: ../Core/Src/stm32f4xx_hal_msp.c
+              folders: []
+    - name: Drivers
+      files: []
+      folders:
+        - name: STM32F4xx_HAL_Driver
+          files:
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_i2c.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_i2c_ex.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_rcc.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_rcc_ex.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ramfunc.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_gpio.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_dma_ex.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_dma.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_pwr.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_pwr_ex.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_cortex.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_exti.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_uart.c
+          folders: []
+        - name: CMSIS
+          files:
+            - path: ../Core/Src/system_stm32f4xx.c
+          folders: []
+    - name: hardware
+      files: []
+      folders:
+        - name: jy901s
+          files:
+            - path: ../hardware/jy901s/jy901s.c
+          folders: []
+        - name: tft_spi
+          files:
+            - path: ../hardware/tft_spi/tft_spi.c
+            - path: ../hardware/tft_spi/stm32f4xx_hal_spi.c
+          folders: []
+        - name: oled
+          files:
+            - path: ../hardware/oled/oled.c
+          folders: []
+        - name: aht20_bmp280
+          files:
+            - path: ../hardware/aht20_bmp280/aht20_bmp280.c
+            - path: ../hardware/aht20_bmp280/bmp280_gpio.c
+          folders: []
+        - name: key
+          files:
+            - path: ../hardware/key/key.h
+            - path: ../hardware/key/key.c
+          folders: []
+        - name: led
+          files:
+            - path: ../hardware/led/led.h
+            - path: ../hardware/led/led.c
+          folders: []
+    - name: freeRTOS
+      files: []
+      folders:
+        - name: src
+          files:
+            - path: ../freeRTOS/src/croutine.c
+            - path: ../freeRTOS/src/event_groups.c
+            - path: ../freeRTOS/src/heap_4.c
+            - path: ../freeRTOS/src/list.c
+            - path: ../freeRTOS/src/port.c
+            - path: ../freeRTOS/src/queue.c
+            - path: ../freeRTOS/src/stream_buffer.c
+            - path: ../freeRTOS/src/tasks.c
+            - path: ../freeRTOS/src/timers.c
+          folders: []
+        - name: inc
+          files:
+            - path: ../freeRTOS/inc/atomic.h
+            - path: ../freeRTOS/inc/CMakeLists.txt
+            - path: ../freeRTOS/inc/croutine.h
+            - path: ../freeRTOS/inc/deprecated_definitions.h
+            - path: ../freeRTOS/inc/event_groups.h
+            - path: ../freeRTOS/inc/FreeRTOS.h
+            - path: ../freeRTOS/inc/list.h
+            - path: ../freeRTOS/inc/message_buffer.h
+            - path: ../freeRTOS/inc/mpu_prototypes.h
+            - path: ../freeRTOS/inc/mpu_syscall_numbers.h
+            - path: ../freeRTOS/inc/mpu_wrappers.h
+            - path: ../freeRTOS/inc/newlib-freertos.h
+            - path: ../freeRTOS/inc/picolibc-freertos.h
+            - path: ../freeRTOS/inc/portable.h
+            - path: ../freeRTOS/inc/portmacro.h
+            - path: ../freeRTOS/inc/projdefs.h
+            - path: ../freeRTOS/inc/queue.h
+            - path: ../freeRTOS/inc/semphr.h
+            - path: ../freeRTOS/inc/stack_macros.h
+            - path: ../freeRTOS/inc/StackMacros.h
+            - path: ../freeRTOS/inc/stdint.readme
+            - path: ../freeRTOS/inc/stream_buffer.h
+            - path: ../freeRTOS/inc/task.h
+            - path: ../freeRTOS/inc/timers.h
+          folders: []
+    - name: APP
+      files:
+        - path: ../APP/environment_app.c
+        - path: ../APP/oled_app.c
+        - path: ../APP/scheduler.c
+        - path: ../APP/jy901s_app.c
+        - path: ../APP/uart_app.c
+        - path: ../APP/ringbuffer.c
+        - path: ../APP/tft_app.c
+        - path: ../APP/key_app.c
+        - path: ../APP/led_app.c
+      folders: []
+    - name: Middlewares
+      files: []
+      folders:
+        - name: LVGL 9.6
+          files:
+            - path: ../Middlewares/lvgl/src/core/lv_group.c
+            - path: ../Middlewares/lvgl/src/core/lv_obj_class.c
+            - path: ../Middlewares/lvgl/src/core/lv_obj_draw.c
+            - path: ../Middlewares/lvgl/src/core/lv_obj_event.c
+            - path: ../Middlewares/lvgl/src/core/lv_obj_id_builtin.c
+            - path: ../Middlewares/lvgl/src/core/lv_obj_pos.c
+            - path: ../Middlewares/lvgl/src/core/lv_obj_property.c
+            - path: ../Middlewares/lvgl/src/core/lv_obj_scroll.c
+            - path: ../Middlewares/lvgl/src/core/lv_obj_style_gen.c
+            - path: ../Middlewares/lvgl/src/core/lv_obj_style.c
+            - path: ../Middlewares/lvgl/src/core/lv_obj_tree.c
+            - path: ../Middlewares/lvgl/src/core/lv_obj.c
+            - path: ../Middlewares/lvgl/src/core/lv_observer.c
+            - path: ../Middlewares/lvgl/src/core/lv_refr.c
+            - path: ../Middlewares/lvgl/src/display/lv_display.c
+            - path: ../Middlewares/lvgl/src/draw/convert/lv_draw_buf_convert.c
+            - path: ../Middlewares/lvgl/src/draw/lv_draw_3d.c
+            - path: ../Middlewares/lvgl/src/draw/lv_draw_arc.c
+            - path: ../Middlewares/lvgl/src/draw/lv_draw_blur.c
+            - path: ../Middlewares/lvgl/src/draw/lv_draw_buf.c
+            - path: ../Middlewares/lvgl/src/draw/lv_draw_image.c
+            - path: ../Middlewares/lvgl/src/draw/lv_draw_label.c
+            - path: ../Middlewares/lvgl/src/draw/lv_draw_line.c
+            - path: ../Middlewares/lvgl/src/draw/lv_draw_mask.c
+            - path: ../Middlewares/lvgl/src/draw/lv_draw_rect.c
+            - path: ../Middlewares/lvgl/src/draw/lv_draw_triangle.c
+            - path: ../Middlewares/lvgl/src/draw/lv_draw_utils.c
+            - path: ../Middlewares/lvgl/src/draw/lv_draw_vector.c
+            - path: ../Middlewares/lvgl/src/draw/lv_draw.c
+            - path: ../Middlewares/lvgl/src/draw/sw/blend/lv_draw_sw_blend_to_a8.c
+            - path: ../Middlewares/lvgl/src/draw/sw/blend/lv_draw_sw_blend_to_rgb565.c
+            - path: ../Middlewares/lvgl/src/draw/sw/blend/lv_draw_sw_blend.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw_arc.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw_blur.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw_border.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw_box_shadow.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw_fill.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw_grad.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw_img.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw_letter.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw_line.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw_mask_rect.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw_mask.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw_transform.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw_triangle.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw_vector.c
+            - path: ../Middlewares/lvgl/src/draw/sw/lv_draw_sw.c
+            - path: ../Middlewares/lvgl/src/font/fmt_txt/lv_font_fmt_txt.c
+            - path: ../Middlewares/lvgl/src/font/lv_font_montserrat_14.c
+            - path: ../Middlewares/lvgl/src/font/lv_font.c
+            - path: ../Middlewares/lvgl/src/fs/lv_fs.c
+            - path: ../Middlewares/lvgl/src/image/lv_bin_decoder.c
+            - path: ../Middlewares/lvgl/src/image/lv_image_decoder.c
+            - path: ../Middlewares/lvgl/src/indev/lv_gridnav.c
+            - path: ../Middlewares/lvgl/src/indev/lv_indev_gesture.c
+            - path: ../Middlewares/lvgl/src/indev/lv_indev_scroll.c
+            - path: ../Middlewares/lvgl/src/indev/lv_indev.c
+            - path: ../Middlewares/lvgl/src/layouts/lv_layout.c
+            - path: ../Middlewares/lvgl/src/lv_init.c
+            - path: ../Middlewares/lvgl/src/misc/cache/class/lv_cache_lru_ll.c
+            - path: ../Middlewares/lvgl/src/misc/cache/class/lv_cache_lru_rb.c
+            - path: ../Middlewares/lvgl/src/misc/cache/class/lv_cache_sc_da.c
+            - path: ../Middlewares/lvgl/src/misc/cache/instance/lv_image_cache.c
+            - path: ../Middlewares/lvgl/src/misc/cache/instance/lv_image_header_cache.c
+            - path: ../Middlewares/lvgl/src/misc/cache/lv_cache_entry.c
+            - path: ../Middlewares/lvgl/src/misc/cache/lv_cache.c
+            - path: ../Middlewares/lvgl/src/misc/lv_anim_timeline.c
+            - path: ../Middlewares/lvgl/src/misc/lv_anim.c
+            - path: ../Middlewares/lvgl/src/misc/lv_area.c
+            - path: ../Middlewares/lvgl/src/misc/lv_array.c
+            - path: ../Middlewares/lvgl/src/misc/lv_async.c
+            - path: ../Middlewares/lvgl/src/misc/lv_bidi_common.c
+            - path: ../Middlewares/lvgl/src/misc/lv_bidi.c
+            - path: ../Middlewares/lvgl/src/misc/lv_circle_buf.c
+            - path: ../Middlewares/lvgl/src/misc/lv_color_op.c
+            - path: ../Middlewares/lvgl/src/misc/lv_color.c
+            - path: ../Middlewares/lvgl/src/misc/lv_event.c
+            - path: ../Middlewares/lvgl/src/misc/lv_grad.c
+            - path: ../Middlewares/lvgl/src/misc/lv_iter.c
+            - path: ../Middlewares/lvgl/src/misc/lv_ll.c
+            - path: ../Middlewares/lvgl/src/misc/lv_lru.c
+            - path: ../Middlewares/lvgl/src/misc/lv_math.c
+            - path: ../Middlewares/lvgl/src/misc/lv_matrix.c
+            - path: ../Middlewares/lvgl/src/misc/lv_palette.c
+            - path: ../Middlewares/lvgl/src/misc/lv_pending.c
+            - path: ../Middlewares/lvgl/src/misc/lv_rb.c
+            - path: ../Middlewares/lvgl/src/misc/lv_style_gen.c
+            - path: ../Middlewares/lvgl/src/misc/lv_style.c
+            - path: ../Middlewares/lvgl/src/misc/lv_templ.c
+            - path: ../Middlewares/lvgl/src/misc/lv_text_ap.c
+            - path: ../Middlewares/lvgl/src/misc/lv_text.c
+            - path: ../Middlewares/lvgl/src/misc/lv_timer.c
+            - path: ../Middlewares/lvgl/src/misc/lv_tree.c
+            - path: ../Middlewares/lvgl/src/misc/lv_utils.c
+            - path: ../Middlewares/lvgl/src/osal/lv_os_none.c
+            - path: ../Middlewares/lvgl/src/osal/lv_os.c
+            - path: ../Middlewares/lvgl/src/stdlib/builtin/lv_mem_core_builtin.c
+            - path: ../Middlewares/lvgl/src/stdlib/builtin/lv_sprintf_builtin.c
+            - path: ../Middlewares/lvgl/src/stdlib/builtin/lv_string_builtin.c
+            - path: ../Middlewares/lvgl/src/stdlib/builtin/lv_tlsf.c
+            - path: ../Middlewares/lvgl/src/stdlib/lv_mem.c
+            - path: ../Middlewares/lvgl/src/themes/lv_theme.c
+            - path: ../Middlewares/lvgl/src/tick/lv_tick.c
+            - path: ../Middlewares/lvgl/src/widgets/label/lv_label.c
+            - path: ../Middlewares/lvgl/src/widgets/line/lv_line.c
+            - path: ../Middlewares/lv_conf.h
+            - path: ../Middlewares/lvgl/lvgl.h
+          folders: []
+    - name: ::CMSIS
+      files: []
+      folders: []
+dependenceList: []
+outDir: build
+miscInfo:
+  uid: 645fab65c59f8bf859fcce86a63a6fbe
+targets:
+  F407ZGT6_example:
+    cppPreprocessAttrs:
+      defineList:
+        - USE_HAL_DRIVER
+        - STM32F407xx
+      incList:
+        - ../Core/Inc
+        - ../Drivers/STM32F4xx_HAL_Driver/Inc
+        - ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy
+        - ../Drivers/CMSIS/Device/ST/STM32F4xx/Include
+        - ../Drivers/CMSIS/Include
+        - ../hardware/jy901s
+        - ../hardware/tft_spi
+        - ../hardware/oled
+        - ../hardware/aht20_bmp280
+        - ../hardware/key
+        - ../hardware/led
+        - ../APP
+        - ../freeRTOS/inc
+        - ../freeRTOS/src
+        - ../Middlewares/lvgl
+        - ../Middlewares/lvgl/include
+        - ../Middlewares
+        - .cmsis/include
+        - RTE/_F407ZGT6_example
+      libList: []
+    excludeList: []
+    settings:
+      debugger: cortex-debug
+    toolchain: AC6
+    toolchainConfigMap:
+      AC6:
+        archExtensions: ""
+        cpuType: Cortex-M4
+        floatingPointHardware: single
+        options:
+          version: 3
+          afterBuildTasks: []
+          asm-compiler:
+            $use: asm-auto
+            defines: []
+            misc-controls: ""
+          beforeBuildTasks: []
+          c/cpp-compiler:
+            language-c: c99
+            language-cpp: c++11
+            link-time-optimization: false
+            one-elf-section-per-function: true
+            optimization: level-1
+            short-enums#wchar: true
+            warnings: ac5-like-warnings
+          global:
+            output-debug-info: enable
+            use-microLIB: true
+          linker:
+            $outputTaskExcludes:
+              - .bin
+            misc-controls: --diag_suppress=L6329
+            output-format: elf
+            ro-base: ""
+            rw-base: ""
+            xo-base: ""
+        scatterFilePath: ""
+        storageLayout:
+          RAM:
+            - id: 1
+              isChecked: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              noInit: false
+              tag: RAM
+            - id: 2
+              isChecked: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              noInit: false
+              tag: RAM
+            - id: 3
+              isChecked: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              noInit: false
+              tag: RAM
+            - id: 1
+              isChecked: true
+              mem:
+                size: "0x1c000"
+                startAddr: "0x20000000"
+              noInit: false
+              tag: IRAM
+            - id: 2
+              isChecked: true
+              mem:
+                size: "0x4000"
+                startAddr: "0x2001c000"
+              noInit: false
+              tag: IRAM
+          ROM:
+            - id: 1
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              tag: ROM
+            - id: 2
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              tag: ROM
+            - id: 3
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              tag: ROM
+            - id: 1
+              isChecked: true
+              isStartup: true
+              mem:
+                size: "0x100000"
+                startAddr: "0x8000000"
+              tag: IROM
+            - id: 2
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              tag: IROM
+        useCustomScatterFile: false
+    uploadConfigMap:
+      JLink:
+        baseAddr: ""
+        bin: ""
+        cpuInfo:
+          cpuName: "null"
+          vendor: "null"
+        otherCmds: ""
+        proType: 1
+        speed: 8000
+      OpenOCD:
+        baseAddr: "0x08000000"
+        bin: ""
+        interface: cmsis-dap
+        target: stm32f4x
+      pyOCD:
+        baseAddr: "0x08000000"
+        bin: ""
+        config: .eide/f407zgt6_example.pyocd.yaml
+        otherCmds: ""
+        speed: 4M
+        targetName: cortex_m
+    uploader: OpenOCD
