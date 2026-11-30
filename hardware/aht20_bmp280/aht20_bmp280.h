@@ -57,6 +57,11 @@ aht20_bmp280_status_t aht20_bmp280_init(aht20_bmp280_t *sensor,
 aht20_bmp280_status_t aht20_bmp280_read(aht20_bmp280_t *sensor,
                                        aht20_bmp280_sample_t *sample);
 
+/* 独占 I2C 总线的任务可单独初始化 BMP280。采样失败时保留输出值。 */
+aht20_bmp280_status_t aht20_bmp280_init_pressure(aht20_bmp280_t *sensor,
+                                                I2C_HandleTypeDef *bus, void (*wait_ms)(uint32_t));
+aht20_bmp280_status_t aht20_bmp280_read_pressure(aht20_bmp280_t *sensor, uint32_t *pressure_pa);
+
 /* 由总线独占任务调用，用于隔离 BMP280 故障。成功时只写入温度和湿度。 */
 aht20_bmp280_status_t aht20_bmp280_read_aht20(I2C_HandleTypeDef *bus,
                                             void (*wait_ms)(uint32_t),

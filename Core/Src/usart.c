@@ -268,10 +268,10 @@ HAL_StatusTypeDef rs485_uart_init(void)
 
   huart3.Instance = USART3;
   huart3.Init.BaudRate = 9600U;
-  /* STM32 counts the parity bit in WordLength: 9 bits gives 8 data bits. */
-  huart3.Init.WordLength = UART_WORDLENGTH_9B;
+  /* KTH2-R factory serial format: 9600 8N1. */
+  huart3.Init.WordLength = UART_WORDLENGTH_8B;
   huart3.Init.StopBits = UART_STOPBITS_1;
-  huart3.Init.Parity = UART_PARITY_EVEN;
+  huart3.Init.Parity = UART_PARITY_NONE;
   huart3.Init.Mode = UART_MODE_TX_RX;
   huart3.Init.HwFlowCtl = UART_HWCONTROL_NONE;
   huart3.Init.OverSampling = UART_OVERSAMPLING_16;

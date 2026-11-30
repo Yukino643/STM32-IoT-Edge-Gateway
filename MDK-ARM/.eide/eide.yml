@@ -57,18 +57,11 @@ virtualFolder:
     - name: hardware
       files: []
       folders:
-        - name: jy901s
+        - name: msp2807
           files:
-            - path: ../hardware/jy901s/jy901s.c
-          folders: []
-        - name: tft_spi
-          files:
-            - path: ../hardware/tft_spi/tft_spi.c
-            - path: ../hardware/tft_spi/stm32f4xx_hal_spi.c
-          folders: []
-        - name: oled
-          files:
-            - path: ../hardware/oled/oled.c
+            - path: ../hardware/msp2807/ili9341.c
+            - path: ../hardware/msp2807/xpt2046.c
+            - path: ../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_spi.c
           folders: []
         - name: aht20_bmp280
           files:
@@ -130,9 +123,6 @@ virtualFolder:
     - name: APP
       files:
         - path: ../APP/environment_app.c
-        - path: ../APP/oled_app.c
-        - path: ../APP/scheduler.c
-        - path: ../APP/jy901s_app.c
         - path: ../APP/uart_app.c
         - path: ../APP/ringbuffer.c
         - path: ../APP/tft_app.c
@@ -271,9 +261,7 @@ targets:
         - ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy
         - ../Drivers/CMSIS/Device/ST/STM32F4xx/Include
         - ../Drivers/CMSIS/Include
-        - ../hardware/jy901s
-        - ../hardware/tft_spi
-        - ../hardware/oled
+        - ../hardware/msp2807
         - ../hardware/aht20_bmp280
         - ../hardware/key
         - ../hardware/led

@@ -10,9 +10,9 @@
       <TargetName>F407ZGT6_example</TargetName>
       <ToolsetNumber>0x4</ToolsetNumber>
       <ToolsetName>ARM-ADS</ToolsetName>
-      <pArmCC>5060960::V5.06 update 7 (build 960)::.\ARM_Compiler_5.06u7</pArmCC>
+      <pArmCC>6230000::V6.23::ARMCLANG</pArmCC>
       <pCCUsed>6230000::V6.23::ARMCLANG</pCCUsed>
-      <uAC6>0</uAC6>
+      <uAC6>1</uAC6>
       <TargetOption>
         <TargetCommonOption>
           <Device>STM32F407ZGTx</Device>
@@ -341,7 +341,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,STM32F407xx</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;../hardware/jy901s;../hardware/tft_spi;../hardware/oled;../hardware/key;../hardware/led;../hardware/aht20_bmp280;../APP;../freeRTOS/inc;../freeRTOS/src;../Middlewares/lvgl;../Middlewares/lvgl/include;../Middlewares</IncludePath>
+              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;../hardware/msp2807;../hardware/key;../hardware/led;../hardware/aht20_bmp280;../APP;../freeRTOS/inc;../freeRTOS/src;../Middlewares/lvgl;../Middlewares/lvgl/include;../Middlewares</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -834,37 +834,22 @@
           </Files>
         </Group>
         <Group>
-          <GroupName>hardware/jy901s</GroupName>
+          <GroupName>hardware/msp2807</GroupName>
           <Files>
             <File>
-              <FileName>jy901s.c</FileName>
+              <FileName>ili9341.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\hardware\jy901s\jy901s.c</FilePath>
+              <FilePath>..\hardware\msp2807\ili9341.c</FilePath>
             </File>
-          </Files>
-        </Group>
-        <Group>
-          <GroupName>hardware/tft_spi</GroupName>
-          <Files>
             <File>
-              <FileName>tft_spi.c</FileName>
+              <FileName>xpt2046.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\hardware\tft_spi\tft_spi.c</FilePath>
+              <FilePath>..\hardware\msp2807\xpt2046.c</FilePath>
             </File>
             <File>
               <FileName>stm32f4xx_hal_spi.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\hardware\tft_spi\stm32f4xx_hal_spi.c</FilePath>
-            </File>
-          </Files>
-        </Group>
-        <Group>
-          <GroupName>hardware/oled</GroupName>
-          <Files>
-            <File>
-              <FileName>oled.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\hardware\oled\oled.c</FilePath>
+              <FilePath>..\Drivers\STM32F4xx_HAL_Driver\Src\stm32f4xx_hal_spi.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -1095,21 +1080,6 @@
               <FileName>environment_app.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\APP\environment_app.c</FilePath>
-            </File>
-            <File>
-              <FileName>oled_app.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\APP\oled_app.c</FilePath>
-            </File>
-            <File>
-              <FileName>scheduler.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\APP\scheduler.c</FilePath>
-            </File>
-            <File>
-              <FileName>jy901s_app.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\APP\jy901s_app.c</FilePath>
             </File>
             <File>
               <FileName>uart_app.c</FileName>

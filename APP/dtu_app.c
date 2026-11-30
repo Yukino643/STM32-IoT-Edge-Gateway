@@ -1,6 +1,5 @@
 #include "dtu_app.h"
 #include "uart_app.h"
-#include <stdlib.h>
 
 #if __has_include("dtu_telemetry_local.h")
 #include "dtu_telemetry_local.h"
@@ -8,10 +7,12 @@
 
 #ifdef DTU_GATEWAY_TOKEN
 #include "environment_app.h"
+#include "rs485_app.h"
 #endif
 
 #define DTU_POLL_MS 2U
 #define DTU_TELEMETRY_PERIOD_MS 1000U
+#define DTU_RS485_PERIOD_MS 2000U
 #define DTU_TX_GAP_MS 200U
 #define DTU_MAX_PENDING_REPLIES 8U
 
@@ -26,12 +27,18 @@ static uint8_t pending_replies;
 static uint32_t last_tx_ms;
 #ifdef DTU_GATEWAY_TOKEN
 static uint32_t last_telemetry_ms;
-static bool have_sent_sample;
-static uint32_t last_sent_sample_ms;
-#define DTU_ENV_JSON "{\"device_id\":\"gateway-01\",\"token\":\"" DTU_GATEWAY_TOKEN "\""
-#define DTU_ENV_METRICS DTU_ENV_JSON ",\"temperature\":%s%ld.%02ld,\"humidity\":%lu.%02lu"
-_Static_assert(sizeof(DTU_ENV_JSON ",\"temperature\":-273.15,\"humidity\":100.00,\"pressure_hpa\":1100.00}\n") <=
+static uint32_t last_rs485_ms;
+static bool have_sent_modbus;
+static uint32_t last_sent_modbus_ms;
+static bool have_sent_pressure;
+static uint32_t last_sent_pressure_ms;
+#define DTU_JSON "{\"device_id\":\"gateway-01\",\"token\":\"" DTU_GATEWAY_TOKEN "\""
+#define DTU_ENV_METRICS DTU_JSON ",\"temperature\":%s%u.%u,\"humidity\":%u.%u"
+#define DTU_RS485_JSON DTU_JSON ",\"rs485\":{\"station\":%u,\"status\":\"%s\""
+_Static_assert(sizeof(DTU_JSON ",\"temperature\":-273.15,\"humidity\":100.00,\"pressure_hpa\":1100.00}\n") <=
                UART_TX_CAPACITY, "Environment frame must fit the USART2 TX buffer");
+_Static_assert(sizeof(DTU_JSON ",\"rs485\":{\"station\":247,\"status\":\"ok\",\"raw\":65535,\"age_ms\":4294967295}}\n") <=
+               UART_TX_CAPACITY, "RS485 frame must fit the USART2 TX buffer");
 #endif
 
 /* 由 DTU 任务更新，供调试器查看。 */
@@ -44,6 +51,7 @@ HAL_StatusTypeDef dtu_app_init(void)
         last_tx_ms = HAL_GetTick();
 #ifdef DTU_GATEWAY_TOKEN
         last_telemetry_ms = last_tx_ms;
+        last_rs485_ms = last_tx_ms;
 #endif
     }
     return status;
@@ -111,20 +119,54 @@ static void poll_rx(void)
 }
 
 #ifdef DTU_GATEWAY_TOKEN
-static int format_environment(char *payload, size_t capacity, const environment_sample_t *sample)
+static int format_environment(char *payload, size_t capacity, const modbus_sample_t *sample,
+                              const environment_sample_t *pressure)
 {
-    long t = sample->reading.temperature_centi_c;
-    unsigned long h = sample->reading.humidity_centi_pct;
-    const char *sign = t < 0L ? "-" : "";
-    const long absolute_t = labs(t);
-    if (sample->pressure_valid) {
-        const unsigned long p = sample->reading.pressure_pa;
+    if (sample == NULL) {
+        const unsigned long p = pressure->pressure_pa;
+        return snprintf(payload, capacity, DTU_JSON ",\"pressure_hpa\":%lu.%02lu}\n",
+                        p / 100UL, p % 100UL);
+    }
+
+    const int t = sample->temperature_deci_c;
+    const unsigned h = sample->humidity_deci_pct;
+    const char *sign = t < 0 ? "-" : "";
+    const unsigned absolute_t = (unsigned)(t < 0 ? -t : t);
+    if (pressure != NULL) {
+        const unsigned long p = pressure->pressure_pa;
         return snprintf(payload, capacity, DTU_ENV_METRICS ",\"pressure_hpa\":%lu.%02lu}\n",
-                        sign, absolute_t / 100L, absolute_t % 100L, h / 100UL, h % 100UL,
+                        sign, absolute_t / 10U, absolute_t % 10U, h / 10U, h % 10U,
                         p / 100UL, p % 100UL);
     }
     return snprintf(payload, capacity, DTU_ENV_METRICS "}\n",
-                    sign, absolute_t / 100L, absolute_t % 100L, h / 100UL, h % 100UL);
+                    sign, absolute_t / 10U, absolute_t % 10U, h / 10U, h % 10U);
+}
+
+static int format_rs485(char *payload, size_t capacity)
+{
+    modbus_sample_t sample;
+    const modbus_status_t status = rs485_app_get_sample(&sample);
+    const char *state;
+    switch (status) {
+    case MODBUS_OK:
+        /* 兼容现有 RS485 状态接口，raw 保留温度寄存器的原始位模式。 */
+        return snprintf(payload, capacity, DTU_RS485_JSON ",\"raw\":%u,\"age_ms\":%lu}}\n",
+                        (unsigned)RS485_MODBUS_UNIT, "ok", (unsigned)(uint16_t)sample.temperature_deci_c,
+                        (unsigned long)(uint32_t)(HAL_GetTick() - sample.sampled_ms));
+    case MODBUS_WAITING:
+        state = "waiting";
+        break;
+    case MODBUS_NO_RESPONSE:
+        state = "timeout";
+        break;
+    case MODBUS_STALE:
+        state = "stale";
+        break;
+    default:
+        state = "error";
+        break;
+    }
+    return snprintf(payload, capacity, DTU_RS485_JSON "}}\n", (unsigned)RS485_MODBUS_UNIT, state);
 }
 #endif
 
@@ -138,7 +180,9 @@ void dtu_app_poll(void)
         return;
     }
 #ifdef DTU_GATEWAY_TOKEN
-    if (!have_reply && (uint32_t)(now - last_telemetry_ms) < DTU_TELEMETRY_PERIOD_MS) {
+    const bool environment_due = (uint32_t)(now - last_telemetry_ms) >= DTU_TELEMETRY_PERIOD_MS;
+    const bool rs485_due = (uint32_t)(now - last_rs485_ms) >= DTU_RS485_PERIOD_MS;
+    if (!have_reply && !environment_due && !rs485_due) {
         return;
     }
 #else
@@ -150,25 +194,43 @@ void dtu_app_poll(void)
     /* 拉开发送间隔，供 DTU 分开打包短消息。 */
     HAL_StatusTypeDef status;
 #ifdef DTU_GATEWAY_TOKEN
-    environment_sample_t sample;
+    modbus_sample_t sample;
+    environment_sample_t pressure;
+    bool send_modbus = false;
+    bool send_pressure = false;
 #endif
     if (have_reply) {
         status = uart_try_transmit_owned(&huart2, pong, sizeof(pong) - 1U);
 #ifdef DTU_GATEWAY_TOKEN
     } else {
         char payload[UART_TX_CAPACITY];
-        if (environment_app_get_sample(&sample) != ENVIRONMENT_APP_READY ||
-            (have_sent_sample && sample.sampled_ms == last_sent_sample_ms)) {
-            last_telemetry_ms = now;
+        if (environment_due) {
+            send_modbus = rs485_app_get_sample(&sample) == MODBUS_OK &&
+                          (!have_sent_modbus || sample.sampled_ms != last_sent_modbus_ms);
+            send_pressure = environment_app_get_sample(&pressure) == ENVIRONMENT_APP_READY &&
+                            (!have_sent_pressure || pressure.sampled_ms != last_sent_pressure_ms);
+            if (!send_modbus && !send_pressure) {
+                last_telemetry_ms = now;
+            }
+        }
+        const bool send_environment = send_modbus || send_pressure;
+        if (!send_environment && !rs485_due) {
             return;
         }
-        int length = format_environment(payload, sizeof(payload), &sample);
+        uint32_t *last_report_ms = send_environment ? &last_telemetry_ms : &last_rs485_ms;
+        const int length = send_environment ? format_environment(payload, sizeof(payload),
+                                                                  send_modbus ? &sample : NULL,
+                                                                  send_pressure ? &pressure : NULL)
+                                            : format_rs485(payload, sizeof(payload));
         if (length <= 0 || (size_t)length >= sizeof(payload)) {
             ++dtu_app_stats.telemetry_format_errors;
-            last_telemetry_ms = now;
+            *last_report_ms = now;
             return;
         }
         status = uart_try_transmit_owned(&huart2, (const uint8_t *)payload, (uint16_t)length);
+        if (status != HAL_BUSY) {
+            *last_report_ms = now;
+        }
 #endif
     }
     if (status != HAL_BUSY) {
@@ -180,9 +242,14 @@ void dtu_app_poll(void)
             ++dtu_app_stats.pong_started;
 #ifdef DTU_GATEWAY_TOKEN
         } else {
-            last_sent_sample_ms = sample.sampled_ms;
-            have_sent_sample = true;
-            last_telemetry_ms = now;
+            if (send_modbus) {
+                last_sent_modbus_ms = sample.sampled_ms;
+                have_sent_modbus = true;
+            }
+            if (send_pressure) {
+                last_sent_pressure_ms = pressure.sampled_ms;
+                have_sent_pressure = true;
+            }
             ++dtu_app_stats.telemetry_started;
 #endif
         }

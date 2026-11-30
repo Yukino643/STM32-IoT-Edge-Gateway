@@ -7,6 +7,11 @@
 #define UART_TX_CAPACITY 160U
 #define UART_TX_TIMEOUT_MS 500U
 
+/* 低位保留 HAL_UART_ERROR_* 的硬件错误码。 */
+#define UART_RX_FAULT_RESTART 0x100U
+#define UART_RX_FAULT_RING    0x200U
+#define UART_RX_FAULT_POLL    0x400U
+
 typedef struct {
     uint32_t rx_bytes;
     uint32_t rx_overflows;
@@ -14,6 +19,7 @@ typedef struct {
     uint32_t rx_restart_errors;
     uint32_t tx_errors;
     uint32_t tx_timeouts;
+    uint32_t last_rx_faults;
 } uart_stats_t;
 
 /* 每路独占 RX/TX；初始化必须在外设配置完成后、调度前执行。

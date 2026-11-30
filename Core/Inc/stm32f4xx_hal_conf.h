@@ -18,7 +18,7 @@
   *
   ******************************************************************************
   */
-/* tft_spi 自行配置SPI3；保留该开关，避免CubeMX生成时关闭屏幕HAL。 */
+/* Preserve HAL SPI for the MSP2807 display (SPI3) and touch (SPI1). */
 #ifndef HAL_SPI_MODULE_ENABLED
 #define HAL_SPI_MODULE_ENABLED
 #endif

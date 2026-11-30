@@ -74,30 +74,18 @@ static void log_i2c_scan(void)
     send_log(message, sizeof(message), size < 0 ? size : (int)used + size);
 }
 
-static void log_sample(const aht20_bmp280_sample_t *reading, aht20_bmp280_status_t error,
-                       const aht20_bmp280_t *sensor, aht20_bmp280_status_t aht_only)
+static void log_sample(uint32_t pressure_pa, aht20_bmp280_status_t error,
+                       const aht20_bmp280_t *sensor)
 {
     char message[UART_TX_CAPACITY];
     int size;
-    if (error == AHT20_BMP280_OK || aht_only == AHT20_BMP280_OK) {
-        int32_t t = reading->temperature_centi_c;
-        unsigned long absolute_t = (unsigned long)(t < 0 ? -t : t);
-        unsigned long h = reading->humidity_centi_pct;
-        if (error == AHT20_BMP280_OK) {
-            unsigned long p = reading->pressure_pa;
-            size = snprintf(message, sizeof(message),
-                            "[ENV] T=%s%lu.%02lu C H=%lu.%02lu %%RH P=%lu.%02lu hPa BMP=%s/%02X/58\r\n",
-                            t < 0 ? "-" : "", absolute_t / 100UL, absolute_t % 100UL,
-                            h / 100UL, h % 100UL, p / 100UL, p % 100UL,
-                            sensor->bmp_uses_gpio ? "GPIO" : "HAL", (unsigned)(sensor->bmp_address >> 1));
-            send_log(message, sizeof(message), size);
-            return;
-        }
+    if (error == AHT20_BMP280_OK) {
+        const unsigned long p = pressure_pa;
         size = snprintf(message, sizeof(message),
-                        "[ENV] AHT20 T=%s%lu.%02lu C H=%lu.%02lu %%RH P=unavailable\r\n",
-                        t < 0 ? "-" : "", absolute_t / 100UL, absolute_t % 100UL,
-                        h / 100UL, h % 100UL);
+                        "[ENV] P=%lu.%02lu hPa BMP=%s/%02X/58\r\n", p / 100UL, p % 100UL,
+                        sensor->bmp_uses_gpio ? "GPIO" : "HAL", (unsigned)(sensor->bmp_address >> 1));
         send_log(message, sizeof(message), size);
+        return;
     }
     if (error >= AHT20_BMP280_BMP_IO) {
         const bmp280_io_result_t *last = &sensor->bmp_last_io;
@@ -115,8 +103,8 @@ static void log_sample(const aht20_bmp280_sample_t *reading, aht20_bmp280_status
         /* Each probe shows address-only status, read status, error mask and chip ID. */
         if (second->address != 0U) {
             size = snprintf(message, sizeof(message),
-                            "[ENV] BMP err=%u aht=%u addr=%02X reg=%02X rc=%u hal=%lX 77=%u/%u/%lX/%02X 76=%u/%u/%lX/%02X\r\n",
-                            (unsigned)error, (unsigned)aht_only, (unsigned)last->address, (unsigned)last->reg,
+                            "[ENV] BMP err=%u addr=%02X reg=%02X rc=%u hal=%lX 77=%u/%u/%lX/%02X 76=%u/%u/%lX/%02X\r\n",
+                            (unsigned)error, (unsigned)last->address, (unsigned)last->reg,
                             (unsigned)last->status, (unsigned long)last->hal_error,
                             (unsigned)sensor->bmp_address_probe[0], (unsigned)first->status,
                             (unsigned long)first->hal_error, (unsigned)first->id,
@@ -124,8 +112,8 @@ static void log_sample(const aht20_bmp280_sample_t *reading, aht20_bmp280_status
                             (unsigned long)second->hal_error, (unsigned)second->id);
         } else {
             size = snprintf(message, sizeof(message),
-                            "[ENV] BMP err=%u aht=%u addr=%02X reg=%02X rc=%u hal=%lX 77=%u/%u/%lX/%02X 76=-\r\n",
-                            (unsigned)error, (unsigned)aht_only, (unsigned)last->address, (unsigned)last->reg,
+                            "[ENV] BMP err=%u addr=%02X reg=%02X rc=%u hal=%lX 77=%u/%u/%lX/%02X 76=-\r\n",
+                            (unsigned)error, (unsigned)last->address, (unsigned)last->reg,
                             (unsigned)last->status, (unsigned long)last->hal_error,
                             (unsigned)sensor->bmp_address_probe[0], (unsigned)first->status,
                             (unsigned long)first->hal_error, (unsigned)first->id);
@@ -148,32 +136,25 @@ void environment_rtos_task(void *parameters)
     wait_ms(ENVIRONMENT_POWER_ON_MS);
     TickType_t last_wake = xTaskGetTickCount();
     for (;;) {
-        aht20_bmp280_sample_t reading = {0};
+        uint32_t pressure_pa = 0U;
         aht20_bmp280_status_t status = AHT20_BMP280_OK;
         if (!initialized) {
-            status = aht20_bmp280_init(&sensor, &hi2c1, wait_ms);
+            status = aht20_bmp280_init_pressure(&sensor, &hi2c1, wait_ms);
         }
         if (status == AHT20_BMP280_OK) {
-            status = aht20_bmp280_read(&sensor, &reading);
+            status = aht20_bmp280_read_pressure(&sensor, &pressure_pa);
         }
         initialized = (status == AHT20_BMP280_OK);
-        aht20_bmp280_status_t aht_only = AHT20_BMP280_INVALID_ARGUMENT;
-        if (status >= AHT20_BMP280_BMP_IO) {
-            aht_only = aht20_bmp280_read_aht20(&hi2c1, wait_ms, &reading);
-            if (!scanned) {
-                scanned = true;
-                log_i2c_scan();
-            }
+        if (initialized) {
+            scanned = false;
         }
 
-        /* BMP 失败时也发布有效的温湿度。I2C 和日志均在临界区外。 */
-        const bool have_sample = initialized || aht_only == AHT20_BMP280_OK;
+        /* I2C 和日志均在临界区外。 */
         taskENTER_CRITICAL();
-        if (have_sample) {
+        if (initialized) {
             latest = (environment_sample_t){
-                .reading = reading,
-                .sampled_ms = HAL_GetTick(),
-                .pressure_valid = initialized
+                .pressure_pa = pressure_pa,
+                .sampled_ms = HAL_GetTick()
             };
             latest_status = ENVIRONMENT_APP_READY;
         } else {
@@ -182,13 +163,16 @@ void environment_rtos_task(void *parameters)
         taskEXIT_CRITICAL();
 
         environment_app_stats.last_error = status;
-        if (have_sample) {
+        if (initialized) {
             ++environment_app_stats.samples;
-        }
-        if (status != AHT20_BMP280_OK) {
+        } else {
             ++environment_app_stats.failures;
         }
-        log_sample(&reading, status, &sensor, aht_only);
+        log_sample(pressure_pa, status, &sensor);
+        if (status >= AHT20_BMP280_BMP_IO && !scanned) {
+            scanned = true;
+            log_i2c_scan();
+        }
 
         if (xTaskDelayUntil(&last_wake, period) == pdFALSE) {
             last_wake = xTaskGetTickCount();

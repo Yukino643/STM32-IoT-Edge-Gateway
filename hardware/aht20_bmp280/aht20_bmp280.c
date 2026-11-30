@@ -308,6 +308,28 @@ static aht20_bmp280_status_t bmp280_sample(aht20_bmp280_t *sensor, uint32_t *pre
     return bmp280_compensate(&sensor->trim, raw_t, raw_p, pressure);
 }
 
+aht20_bmp280_status_t aht20_bmp280_init_pressure(aht20_bmp280_t *sensor,
+                                                I2C_HandleTypeDef *bus, void (*wait_ms)(uint32_t))
+{
+    if (sensor == NULL || bus == NULL || wait_ms == NULL) {
+        return AHT20_BMP280_INVALID_ARGUMENT;
+    }
+    *sensor = (aht20_bmp280_t){.bus = bus, .wait_ms = wait_ms};
+    const aht20_bmp280_status_t status = bmp280_init(sensor);
+    if (status != AHT20_BMP280_OK) {
+        sensor->bus = NULL;
+    }
+    return status;
+}
+
+aht20_bmp280_status_t aht20_bmp280_read_pressure(aht20_bmp280_t *sensor, uint32_t *pressure_pa)
+{
+    if (sensor == NULL || sensor->bus == NULL || pressure_pa == NULL) {
+        return AHT20_BMP280_INVALID_ARGUMENT;
+    }
+    return bmp280_sample(sensor, pressure_pa);
+}
+
 aht20_bmp280_status_t aht20_bmp280_init(aht20_bmp280_t *sensor,
                                        I2C_HandleTypeDef *bus, void (*wait_ms)(uint32_t))
 {

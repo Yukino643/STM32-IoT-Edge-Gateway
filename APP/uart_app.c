@@ -25,6 +25,7 @@ typedef struct {
     uint8_t tx_storage[UART_TX_CAPACITY];
     bool recovery_required;
     bool stream_broken;
+    uint32_t pending_rx_faults;
     bool tx_active;
     uint32_t tx_started_ms;
     uart_stats_t stats;
@@ -138,6 +139,7 @@ HAL_StatusTypeDef uart_poll(UART_HandleTypeDef *uart, bool *broken)
         port->recovery_required = (status != HAL_OK);
         if (port->recovery_required) {
             ++port->stats.rx_restart_errors;
+            port->pending_rx_faults |= UART_RX_FAULT_RESTART;
         }
         port->stream_broken = true;
         unlock_irqs(saved);
@@ -148,7 +150,10 @@ HAL_StatusTypeDef uart_poll(UART_HandleTypeDef *uart, bool *broken)
         if (ringbuffer_discard(&port->rx) != RB_OK) {
             status = HAL_ERROR;
             port->recovery_required = true;
+            port->pending_rx_faults |= UART_RX_FAULT_RING;
         }
+        port->stats.last_rx_faults = port->pending_rx_faults;
+        port->pending_rx_faults = 0U;
         port->stream_broken = false;
     }
     unlock_irqs(saved);
@@ -262,6 +267,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *uart)
     }
     ++port->stats.rx_bytes;
     if (uart->ErrorCode != HAL_UART_ERROR_NONE) {
+        port->pending_rx_faults |= uart->ErrorCode;
         port->stream_broken = true;
         port->recovery_required = true;
         return;
@@ -271,11 +277,13 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *uart)
     ringbuffer_status_t status = ringbuffer_write(&port->rx, &port->rx_byte, 1U);
     if (status != RB_OK) {
         ++port->stats.rx_overflows;
+        port->pending_rx_faults |= UART_RX_FAULT_RING;
         port->stream_broken = true;
     }
     unlock_irqs(saved);
     if (HAL_UART_Receive_IT(uart, &port->rx_byte, 1U) != HAL_OK) {
         ++port->stats.rx_restart_errors;
+        port->pending_rx_faults |= UART_RX_FAULT_RESTART;
         port->recovery_required = true;
     }
 }
@@ -298,6 +306,8 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *uart, uint16_t size)
     if (size == 0U || size > port->dma_size || remaining > port->dma_size ||
         uart->ErrorCode != HAL_UART_ERROR_NONE) {
         ++port->stats.uart_errors;
+        port->pending_rx_faults |= uart->ErrorCode != HAL_UART_ERROR_NONE
+            ? uart->ErrorCode : UART_RX_FAULT_POLL;
         port->stream_broken = true;
         port->recovery_required = true;
         unlock_irqs(saved);
@@ -330,6 +340,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *uart, uint16_t size)
         }
         if (result != RB_OK) {
             ++port->stats.rx_overflows;
+            port->pending_rx_faults |= UART_RX_FAULT_RING;
             port->stream_broken = true;
         }
     }
@@ -344,9 +355,12 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *uart)
     }
     uart_port_t *port = find_port(uart);
     if (port != NULL) {
+        uint32_t saved = lock_irqs();
         ++port->stats.uart_errors;
+        port->pending_rx_faults |= uart->ErrorCode;
         port->stream_broken = true;
         port->recovery_required = true;
+        unlock_irqs(saved);
     }
 }
 

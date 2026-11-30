@@ -243,6 +243,16 @@ int main(void)
 
     aht_absent = 1;
     assert(aht20_bmp280_init(&sensor, &bus, wait_ms) == AHT20_BMP280_AHT_IO);
+    bmp_hal_absent = false;
+    uint32_t pressure_pa = 87500U;
+    assert(aht20_bmp280_read_pressure(&sensor, &pressure_pa) == AHT20_BMP280_INVALID_ARGUMENT);
+    assert(aht20_bmp280_init_pressure(&sensor, &bus, wait_ms) == AHT20_BMP280_OK);
+    bmp_busy = 1;
+    assert(aht20_bmp280_read_pressure(&sensor, &pressure_pa) == AHT20_BMP280_BMP_TIMEOUT);
+    assert(pressure_pa == 87500U);
+    bmp_busy = 0;
+    assert(aht20_bmp280_read_pressure(&sensor, &pressure_pa) == AHT20_BMP280_OK);
+    assert(pressure_pa == 100653U);
     puts("Environment driver tests passed");
     return 0;
 }

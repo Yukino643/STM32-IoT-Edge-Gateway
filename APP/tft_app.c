@@ -1,9 +1,18 @@
 #include "tft_app.h"
+#include "environment_app.h"
+#include "rs485_app.h"
+#include "ili9341.h"
+#include "xpt2046.h"
 
 #define TFT_RETRY_MS 1000U
 #define LVGL_BUFFER_LINES 16U
 #define ANIMATION_PERIOD_MS 16U
 #define ANIMATION_CYCLE_MS 1056U
+#define DASHBOARD_PERIOD_MS 200U
+#define TOUCH_PERIOD_MS 20U
+#define CAL_MARK_SIZE 17
+#define CAL_ERROR_PX 20
+#define CAL_MIN_DETERMINANT 500000
 #define RADAR_CENTER_X 64
 #define RADAR_CENTER_Y 75
 #define RADAR_RADIUS 48
@@ -20,17 +29,42 @@ static const int8_t sine_q7[32] = {
     -127, -125, -117, -106, -90, -71, -49, -25
 };
 
-static uint16_t draw_buffer[TFT_WIDTH * LVGL_BUFFER_LINES];
+enum {
+    SCENE_DASHBOARD,
+    SCENE_ORBIT,
+    SCENE_AURORA,
+    SCENE_RADAR,
+    SCENE_COUNT
+};
+
+enum {
+    ROW_TEMPERATURE,
+    ROW_HUMIDITY,
+    ROW_PRESSURE,
+    ROW_MODBUS,
+    ROW_COUNT
+};
+
+typedef struct {
+    lv_obj_t *readings[ROW_COUNT];
+    lv_obj_t *page_control_text;
+    lv_obj_t *orbit_planets[2];
+    lv_obj_t *aurora_lines[3];
+    lv_obj_t *radar_sweep;
+    lv_obj_t *radar_blips[3];
+} scene_refs_t;
+
+static uint16_t draw_buffer[ILI9341_WIDTH * LVGL_BUFFER_LINES];
 static lv_display_t *display;
+static lv_indev_t *touch_input;
 static lv_timer_t *animation_timer;
-static lv_obj_t *scene_title;
-static lv_obj_t *orbit_planets[2];
-static lv_obj_t *aurora_lines[3];
-static lv_obj_t *radar_sweep;
-static lv_obj_t *radar_blips[3];
+static scene_refs_t active_scene;
+static char dashboard_text[ROW_COUNT][24];
 static lv_point_precise_t aurora_points[3][AURORA_POINT_COUNT];
 static lv_point_precise_t radar_points[2];
 static uint32_t retry_since;
+static uint32_t scene_retry_since;
+static uint32_t dashboard_updated;
 static uint32_t errors;
 static uint32_t frames;
 /* 与动画回调次数分开：仅成功送完一次刷新最后一块才累计 completed_frames。 */
@@ -46,6 +80,21 @@ static bool lvgl_ready;
 static bool screen_ready;
 static bool retry_required;
 static bool backlight_pending;
+static bool scene_retry_required;
+static bool touch_available;
+static bool touch_pressed;
+static lv_point_t touch_point;
+static uint32_t touch_polled;
+
+static const lv_point_t calibration_targets[] = {{24, 28}, {215, 28}, {24, 291}, {215, 291}};
+static xpt2046_point_t calibration_raw[4];
+static int32_t calibration_det;
+static lv_obj_t *calibration_panel;
+static lv_obj_t *calibration_marker;
+static lv_obj_t *calibration_message;
+static unsigned calibration_index;
+static unsigned calibration_samples;
+static bool calibration_wait_release;
 
 static int16_t sine_at(uint16_t phase)
 {
@@ -54,18 +103,6 @@ static int16_t sine_at(uint16_t phase)
     int32_t first = sine_q7[index];
     int32_t second = sine_q7[(index + 1U) & 31U];
     return (int16_t)(first + (second - first) * (int32_t)(phase & 7U) / 8);
-}
-
-static void clear_scene_refs(void)
-{
-    scene_title = NULL;
-    orbit_planets[0] = NULL;
-    orbit_planets[1] = NULL;
-    for (unsigned i = 0U; i < 3U; ++i) {
-        aurora_lines[i] = NULL;
-        radar_blips[i] = NULL;
-    }
-    radar_sweep = NULL;
 }
 
 static lv_obj_t *create_shape(lv_obj_t *parent, int32_t x, int32_t y,
@@ -106,13 +143,93 @@ static lv_obj_t *create_label(lv_obj_t *parent, const char *text, int32_t y)
     }
 
     lv_label_set_text_static(label, text);
-    lv_obj_set_pos(label, 7, y);
+    lv_obj_set_pos(label, 16, y);
     lv_obj_set_style_text_color(label, lv_color_hex(0xC9F4FF), LV_PART_MAIN);
     lv_obj_set_style_text_font(label, &lv_font_montserrat_14, LV_PART_MAIN);
     return label;
 }
 
-static bool create_orbit_scene(lv_obj_t *screen)
+static bool create_dashboard_scene(lv_obj_t *screen, scene_refs_t *refs)
+{
+    static const char *const waiting[ROW_COUNT] = {"T: --", "H: --", "P: --", "MB: WAIT"};
+    static const int32_t rows[ROW_COUNT] = {52, 92, 132, 182};
+    for (unsigned i = 0U; i < ROW_COUNT; ++i) {
+        refs->readings[i] = create_label(screen, waiting[i], rows[i]);
+        if (refs->readings[i] == NULL) {
+            return false;
+        }
+        lv_obj_set_width(refs->readings[i], (int32_t)ILI9341_WIDTH - 32);
+    }
+    return true;
+}
+
+static void update_reading(unsigned row, const char *text)
+{
+    char *const current = dashboard_text[row];
+    if (strcmp(current, text) != 0) {
+        memcpy(current, text, strlen(text) + 1U);
+        /* LVGL borrows the buffer; only this display task changes it. */
+        lv_label_set_text_static(active_scene.readings[row], current);
+    }
+}
+
+static void update_dashboard(void)
+{
+    environment_sample_t env;
+    modbus_sample_t mb;
+    const environment_app_status_t env_status = environment_app_get_sample(&env);
+    const modbus_status_t mb_status = rs485_app_get_sample(&mb);
+    char text[sizeof(dashboard_text[0])];
+    int length;
+
+    if (mb_status == MODBUS_OK) {
+        const int temp = mb.temperature_deci_c;
+        const unsigned magnitude = (unsigned)(temp < 0 ? -temp : temp);
+        const unsigned humidity = mb.humidity_deci_pct;
+        length = snprintf(text, sizeof(text), "T: %s%u.%u C",
+                          temp < 0 ? "-" : "", magnitude / 10U, magnitude % 10U);
+        update_reading(ROW_TEMPERATURE, length > 0 && (size_t)length < sizeof(text) ? text : "T: ERR");
+        length = snprintf(text, sizeof(text), "H: %u.%u %%", humidity / 10U, humidity % 10U);
+        update_reading(ROW_HUMIDITY, length > 0 && (size_t)length < sizeof(text) ? text : "H: ERR");
+    } else {
+        update_reading(ROW_TEMPERATURE, "T: --");
+        update_reading(ROW_HUMIDITY, "H: --");
+    }
+
+    if (env_status == ENVIRONMENT_APP_READY) {
+        const unsigned long pressure = env.pressure_pa;
+        length = snprintf(text, sizeof(text), "P: %lu.%02lu hPa", pressure / 100UL, pressure % 100UL);
+        update_reading(ROW_PRESSURE, length > 0 && (size_t)length < sizeof(text) ? text : "P: ERR");
+    } else {
+        update_reading(ROW_PRESSURE, "P: --");
+    }
+
+    const char *message;
+    switch (mb_status) {
+    case MODBUS_OK:
+        message = "MB: KTH2-R OK";
+        break;
+    case MODBUS_EXCEPTION:
+        length = snprintf(text, sizeof(text), "MB: EX %02X", (unsigned)mb.exception_code);
+        message = length > 0 && (size_t)length < sizeof(text) ? text : "MB: EX";
+        break;
+    case MODBUS_WAITING:     message = "MB: WAIT"; break;
+    case MODBUS_NO_RESPONSE: message = "MB: TIMEOUT"; break;
+    case MODBUS_BAD_FRAME:   message = "MB: FRAME"; break;
+    case MODBUS_BAD_CRC:     message = "MB: CRC"; break;
+    case MODBUS_BAD_VALUE:   message = "MB: VALUE ERR"; break;
+    case MODBUS_UART_ERROR:
+        length = snprintf(text, sizeof(text), "MB: RX 0x%03lX", (unsigned long)mb.uart_rx_faults);
+        message = length > 0 && (size_t)length < sizeof(text) ? text : "MB: RX ERR";
+        break;
+    case MODBUS_TX_ERROR:    message = "MB: TX ERR"; break;
+    case MODBUS_STALE:       message = "MB: STALE"; break;
+    default:                 message = "MB: ERR"; break;
+    }
+    update_reading(ROW_MODBUS, message);
+}
+
+static bool create_orbit_scene(lv_obj_t *screen, scene_refs_t *refs)
 {
     if (create_shape(screen, 17, 24, 94, 94, 0U, 0x197B9A, 1, LV_RADIUS_CIRCLE) == NULL ||
         create_shape(screen, 31, 38, 66, 66, 0U, 0x17516F, 1, LV_RADIUS_CIRCLE) == NULL ||
@@ -120,12 +237,12 @@ static bool create_orbit_scene(lv_obj_t *screen)
         return false;
     }
 
-    orbit_planets[0] = create_dot(screen, 96, 61, 9, 0x55E4D2);
-    orbit_planets[1] = create_dot(screen, 48, 89, 6, 0xF386C6);
-    return orbit_planets[0] != NULL && orbit_planets[1] != NULL;
+    refs->orbit_planets[0] = create_dot(screen, 96, 61, 9, 0x55E4D2);
+    refs->orbit_planets[1] = create_dot(screen, 48, 89, 6, 0xF386C6);
+    return refs->orbit_planets[0] != NULL && refs->orbit_planets[1] != NULL;
 }
 
-static bool create_aurora_scene(lv_obj_t *screen)
+static bool create_aurora_scene(lv_obj_t *screen, scene_refs_t *refs)
 {
     static const uint32_t colors[3] = {0x35F0CB, 0x48BDF2, 0xCD7CFF};
     for (unsigned layer = 0U; layer < 3U; ++layer) {
@@ -133,22 +250,23 @@ static bool create_aurora_scene(lv_obj_t *screen)
             aurora_points[layer][point].x = (int32_t)(point * 14U);
             aurora_points[layer][point].y = (int32_t)(22U + layer * 9U);
         }
-        aurora_lines[layer] = lv_line_create(screen);
-        if (aurora_lines[layer] == NULL) {
+        lv_obj_t *line = lv_line_create(screen);
+        if (line == NULL) {
             return false;
         }
-        lv_line_set_points(aurora_lines[layer], aurora_points[layer], AURORA_POINT_COUNT);
-        lv_obj_set_pos(aurora_lines[layer], 8, (int32_t)(36U + layer * 10U));
-        lv_obj_set_style_line_width(aurora_lines[layer], (int32_t)(4U - layer), LV_PART_MAIN);
-        lv_obj_set_style_line_color(aurora_lines[layer], lv_color_hex(colors[layer]), LV_PART_MAIN);
-        lv_obj_set_style_line_opa(aurora_lines[layer], (lv_opa_t)(LV_OPA_80 - layer * 16U),
+        refs->aurora_lines[layer] = line;
+        lv_line_set_points(line, aurora_points[layer], AURORA_POINT_COUNT);
+        lv_obj_set_pos(line, 8, (int32_t)(36U + layer * 10U));
+        lv_obj_set_style_line_width(line, (int32_t)(4U - layer), LV_PART_MAIN);
+        lv_obj_set_style_line_color(line, lv_color_hex(colors[layer]), LV_PART_MAIN);
+        lv_obj_set_style_line_opa(line, (lv_opa_t)(LV_OPA_80 - layer * 16U),
                                   LV_PART_MAIN);
-        lv_obj_set_style_line_rounded(aurora_lines[layer], true, LV_PART_MAIN);
+        lv_obj_set_style_line_rounded(line, true, LV_PART_MAIN);
     }
     return true;
 }
 
-static bool create_radar_scene(lv_obj_t *screen)
+static bool create_radar_scene(lv_obj_t *screen, scene_refs_t *refs)
 {
     /* 外圈范围 x=16..111、y=27..122，给标题和屏幕底边留下余量。 */
     if (create_shape(screen, RADAR_CENTER_X - RADAR_RADIUS,
@@ -161,10 +279,11 @@ static bool create_radar_scene(lv_obj_t *screen)
         return false;
     }
 
-    radar_sweep = lv_line_create(screen);
+    lv_obj_t *radar_sweep = lv_line_create(screen);
     if (radar_sweep == NULL) {
         return false;
     }
+    refs->radar_sweep = radar_sweep;
     radar_points[0].x = RADAR_RADIUS;
     radar_points[0].y = RADAR_RADIUS;
     radar_points[1].x = RADAR_RADIUS + 43;
@@ -176,44 +295,248 @@ static bool create_radar_scene(lv_obj_t *screen)
     lv_obj_set_style_line_color(radar_sweep, lv_color_hex(0x6CFFD7), LV_PART_MAIN);
     lv_obj_set_style_line_opa(radar_sweep, LV_OPA_COVER, LV_PART_MAIN);
 
-    radar_blips[0] = create_dot(screen, 75, 51, 5, 0xA6FFE0);
-    radar_blips[1] = create_dot(screen, 44, 79, 4, 0x80EFC4);
-    radar_blips[2] = create_dot(screen, 83, 94, 3, 0x55CFAF);
-    return radar_blips[0] != NULL && radar_blips[1] != NULL && radar_blips[2] != NULL;
+    refs->radar_blips[0] = create_dot(screen, 75, 51, 5, 0xA6FFE0);
+    refs->radar_blips[1] = create_dot(screen, 44, 79, 4, 0x80EFC4);
+    refs->radar_blips[2] = create_dot(screen, 83, 94, 3, 0x55CFAF);
+    return refs->radar_blips[0] != NULL && refs->radar_blips[1] != NULL && refs->radar_blips[2] != NULL;
+}
+
+static void next_page(lv_event_t *event)
+{
+    LV_UNUSED(event);
+    requested_animation = (uint8_t)((requested_animation + 1U) % SCENE_COUNT);
+}
+
+static const char *page_control_text(void)
+{
+    if (touch_input == NULL) {
+        return "Use board key";
+    }
+    return calibration_det == 0 ? "Tap to calibrate" : "Next page";
+}
+
+static bool create_page_control(lv_obj_t *screen, scene_refs_t *refs)
+{
+    lv_obj_t *control = create_shape(screen, 24, 254, 192, 48, 0x124156, 0x286781, 1, 5);
+    if (control == NULL) {
+        return false;
+    }
+    lv_obj_set_clickable(control, true);
+    if (lv_obj_add_event_cb(control, next_page, LV_EVENT_CLICKED, NULL) == NULL) {
+        return false;
+    }
+    refs->page_control_text = create_label(control, page_control_text(), 0);
+    if (refs->page_control_text == NULL) {
+        return false;
+    }
+    lv_obj_center(refs->page_control_text);
+    return true;
 }
 
 static bool build_scene(uint8_t scene)
 {
-    lv_obj_t *screen = lv_screen_active();
+    static const char *const titles[SCENE_COUNT] = {"GATEWAY", "01 ORBIT", "02 AURORA", "03 RADAR"};
+    if (scene >= SCENE_COUNT) {
+        return false;
+    }
+
+    /* Build off-screen so an allocation failure leaves the previous page intact. */
+    lv_obj_t *screen = lv_obj_create(NULL);
     if (screen == NULL) {
         return false;
     }
 
-    lv_obj_clean(screen);
-    clear_scene_refs();
     lv_obj_set_style_bg_color(screen, lv_color_hex(0x07121F), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_scrollable(screen, false);
 
-    static const char *const titles[3] = {"01 ORBIT", "02 AURORA", "03 RADAR"};
-    scene_title = create_label(screen, titles[scene], 5);
-    if (scene_title == NULL) {
+    scene_refs_t next = {0};
+    bool ready = false;
+    if (create_label(screen, titles[scene], 16) != NULL) {
+        if (scene == SCENE_DASHBOARD) {
+            ready = create_dashboard_scene(screen, &next);
+        } else {
+            lv_obj_t *canvas = create_shape(screen, 56, 70, 128, 128, 0U, 0U, 0, 0);
+            if (canvas != NULL) {
+                switch (scene) {
+                case SCENE_ORBIT:  ready = create_orbit_scene(canvas, &next); break;
+                case SCENE_AURORA: ready = create_aurora_scene(canvas, &next); break;
+                case SCENE_RADAR:  ready = create_radar_scene(canvas, &next); break;
+                default: break;
+                }
+            }
+        }
+    }
+    if (!ready || !create_page_control(screen, &next)) {
+        lv_obj_delete(screen);
         return false;
     }
 
-    switch (scene) {
-    case 0U:
-        return create_orbit_scene(screen);
-    case 1U:
-        return create_aurora_scene(screen);
-    default:
-        return create_radar_scene(screen);
+    lv_screen_load_anim(screen, LV_SCREEN_LOAD_ANIM_NONE, 0U, 0U, true);
+    active_scene = next;
+    if (scene == SCENE_DASHBOARD) {
+        memset(dashboard_text, 0, sizeof(dashboard_text));
     }
+    return true;
+}
+
+static int32_t touch_cross(int32_t ax, int32_t ay, int32_t bx, int32_t by)
+{
+    return ax * by - ay * bx;
+}
+
+static lv_point_t map_touch(xpt2046_point_t raw)
+{
+    /* First three targets form the affine basis. This also handles reversed or
+     * exchanged axes. Keep intermediate numerators wide before dividing. */
+    const int32_t ax = (int32_t)calibration_raw[1].x - calibration_raw[0].x;
+    const int32_t ay = (int32_t)calibration_raw[1].y - calibration_raw[0].y;
+    const int32_t bx = (int32_t)calibration_raw[2].x - calibration_raw[0].x;
+    const int32_t by = (int32_t)calibration_raw[2].y - calibration_raw[0].y;
+    const int32_t x = (int32_t)raw.x - calibration_raw[0].x;
+    const int32_t y = (int32_t)raw.y - calibration_raw[0].y;
+    const lv_point_t origin = calibration_targets[0];
+    const int64_t along_x = touch_cross(x, y, bx, by);
+    const int64_t along_y = touch_cross(ax, ay, x, y);
+    return (lv_point_t){
+        .x = origin.x + (int32_t)(along_x * (calibration_targets[1].x - origin.x) / calibration_det),
+        .y = origin.y + (int32_t)(along_y * (calibration_targets[2].y - origin.y) / calibration_det),
+    };
+}
+
+static bool accept_calibration(void)
+{
+    calibration_det = touch_cross((int32_t)calibration_raw[1].x - calibration_raw[0].x,
+                                  (int32_t)calibration_raw[1].y - calibration_raw[0].y,
+                                  (int32_t)calibration_raw[2].x - calibration_raw[0].x,
+                                  (int32_t)calibration_raw[2].y - calibration_raw[0].y);
+    if (calibration_det > -CAL_MIN_DETERMINANT && calibration_det < CAL_MIN_DETERMINANT) {
+        calibration_det = 0;
+        return false;
+    }
+    const lv_point_t check = map_touch(calibration_raw[3]);
+    const int32_t dx = check.x - calibration_targets[3].x;
+    const int32_t dy = check.y - calibration_targets[3].y;
+    if (dx < -CAL_ERROR_PX || dx > CAL_ERROR_PX || dy < -CAL_ERROR_PX || dy > CAL_ERROR_PX) {
+        calibration_det = 0;
+        return false;
+    }
+    return true;
+}
+
+static void move_calibration_marker(void)
+{
+    const lv_point_t target = calibration_targets[calibration_index];
+    lv_obj_set_pos(calibration_marker, target.x - CAL_MARK_SIZE / 2, target.y - CAL_MARK_SIZE / 2);
+}
+
+static void close_calibration(void)
+{
+    lv_obj_delete(calibration_panel);
+    calibration_panel = NULL;
+    lv_label_set_text_static(active_scene.page_control_text, page_control_text());
+}
+
+static bool open_calibration(void)
+{
+    lv_obj_t *panel = create_shape(lv_layer_top(), 0, 0, ILI9341_WIDTH, ILI9341_HEIGHT,
+                                   0x07121F, 0U, 0, 0);
+    if (panel == NULL) {
+        return false;
+    }
+    calibration_marker = create_dot(panel, 0, 0, CAL_MARK_SIZE, 0xFFBE55);
+    calibration_message = create_label(panel, "Press and release each dot", 0);
+    if (calibration_marker == NULL || calibration_message == NULL) {
+        lv_obj_delete(panel);
+        return false;
+    }
+    lv_obj_center(calibration_message);
+    calibration_panel = panel;
+    calibration_index = 0U;
+    calibration_samples = 0U;
+    calibration_wait_release = true;
+    move_calibration_marker();
+    return true;
+}
+
+static void poll_touch(void)
+{
+    const uint32_t now = HAL_GetTick();
+    if (touch_input == NULL || now - touch_polled < TOUCH_PERIOD_MS) {
+        return;
+    }
+    touch_polled = now;
+    xpt2046_point_t raw;
+    const xpt2046_result_t result = xpt2046_read(&raw);
+
+    if (calibration_det != 0) {
+        if (result == XPT2046_PRESSED) {
+            lv_point_t point = map_touch(raw);
+            touch_point.x = LV_CLAMP(0, point.x, (int32_t)ILI9341_WIDTH - 1);
+            touch_point.y = LV_CLAMP(0, point.y, (int32_t)ILI9341_HEIGHT - 1);
+            touch_pressed = true;
+        } else if (result == XPT2046_RELEASED) {
+            touch_pressed = false;
+        } else if (result == XPT2046_IO_ERROR && touch_pressed) {
+            lv_indev_wait_release(touch_input);
+            touch_pressed = false;
+        }
+        lv_indev_read(touch_input);
+        return;
+    }
+    if (calibration_panel == NULL) {
+        if (result == XPT2046_PRESSED && !calibration_wait_release && !open_calibration()) {
+            ++errors;
+            calibration_wait_release = true;
+        } else if (result == XPT2046_RELEASED) {
+            calibration_wait_release = false;
+        }
+        return;
+    }
+    if (calibration_wait_release) {
+        if (result == XPT2046_RELEASED) {
+            calibration_wait_release = false;
+        }
+        return;
+    }
+    if (result == XPT2046_PRESSED) {
+        calibration_raw[calibration_index] = raw;
+        if (calibration_samples < 2U) {
+            ++calibration_samples;
+        }
+    } else if (result == XPT2046_RELEASED) {
+        const bool captured = calibration_samples >= 2U;
+        calibration_samples = 0U;
+        if (!captured) {
+            return;
+        }
+        if (++calibration_index == sizeof(calibration_targets) / sizeof(calibration_targets[0])) {
+            if (accept_calibration()) {
+                close_calibration();
+                return;
+            }
+            calibration_index = 0U;
+            lv_label_set_text_static(calibration_message, "Try again: press each dot");
+        }
+        move_calibration_marker();
+    } else if (result == XPT2046_IO_ERROR) {
+        calibration_samples = 0U;
+    }
+}
+
+static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
+{
+    LV_UNUSED(indev);
+    data->point = touch_point;
+    data->state = touch_pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
 static void animation_tick(lv_timer_t *timer)
 {
     LV_UNUSED(timer);
+    if (animation == SCENE_DASHBOARD) {
+        return;
+    }
     /* 无符号差值支持 HAL tick 回绕；刷新忙时跳到当前相位，不补跑旧帧。
      * 保持原先约 1.056 秒的基础周期，提升帧率不会使动画速度翻倍。 */
     uint32_t elapsed = (uint32_t)(HAL_GetTick() - animation_started);
@@ -221,26 +544,26 @@ static void animation_tick(lv_timer_t *timer)
                                   ANIMATION_CYCLE_MS);
     ++frames;
 
-    if (animation == 0U) {
+    if (animation == SCENE_ORBIT) {
         int16_t sx = sine_at(animation_phase);
         int16_t sy = sine_at((uint16_t)(animation_phase + 64U));
         int16_t sx2 = sine_at((uint16_t)(animation_phase * 2U + 64U));
         int16_t sy2 = sine_at((uint16_t)(animation_phase * 2U + 128U));
-        if (orbit_planets[0] != NULL) {
-            lv_obj_set_pos(orbit_planets[0], 60 + sx * 37 / 127, 64 + sy * 37 / 127);
+        if (active_scene.orbit_planets[0] != NULL) {
+            lv_obj_set_pos(active_scene.orbit_planets[0], 60 + sx * 37 / 127, 64 + sy * 37 / 127);
         }
-        if (orbit_planets[1] != NULL) {
-            lv_obj_set_pos(orbit_planets[1], 61 + sx2 * 24 / 127, 65 + sy2 * 24 / 127);
+        if (active_scene.orbit_planets[1] != NULL) {
+            lv_obj_set_pos(active_scene.orbit_planets[1], 61 + sx2 * 24 / 127, 65 + sy2 * 24 / 127);
         }
-    } else if (animation == 1U) {
+    } else if (animation == SCENE_AURORA) {
         for (unsigned layer = 0U; layer < 3U; ++layer) {
             for (unsigned point = 0U; point < AURORA_POINT_COUNT; ++point) {
                 uint16_t phase = (uint16_t)(animation_phase + point * 24U + layer * 72U);
                 aurora_points[layer][point].y = 22 + (int32_t)layer * 9 +
                     sine_at(phase) * (int32_t)(7U + layer * 2U) / 127;
             }
-            if (aurora_lines[layer] != NULL) {
-                lv_line_set_points(aurora_lines[layer], aurora_points[layer], AURORA_POINT_COUNT);
+            if (active_scene.aurora_lines[layer] != NULL) {
+                lv_line_set_points(active_scene.aurora_lines[layer], aurora_points[layer], AURORA_POINT_COUNT);
             }
         }
     } else {
@@ -248,8 +571,8 @@ static void animation_tick(lv_timer_t *timer)
         int16_t dy = sine_at(animation_phase);
         radar_points[1].x = RADAR_RADIUS + dx * 43 / 127;
         radar_points[1].y = RADAR_RADIUS + dy * 43 / 127;
-        if (radar_sweep != NULL) {
-            lv_line_set_points(radar_sweep, radar_points, 2U);
+        if (active_scene.radar_sweep != NULL) {
+            lv_line_set_points(active_scene.radar_sweep, radar_points, 2U);
         }
         for (unsigned i = 0U; i < 3U; ++i) {
             uint16_t phase = (uint16_t)(animation_phase * (i + 1U) + i * 88U);
@@ -258,8 +581,8 @@ static void animation_tick(lv_timer_t *timer)
                 sine_at((uint16_t)(phase + 64U)) * (int32_t)(18U + i * 10U) / 127;
             int32_t y = RADAR_CENTER_Y - half_size +
                 sine_at(phase) * (int32_t)(18U + i * 8U) / 127;
-            if (radar_blips[i] != NULL) {
-                lv_obj_set_pos(radar_blips[i], x, y);
+            if (active_scene.radar_blips[i] != NULL) {
+                lv_obj_set_pos(active_scene.radar_blips[i], x, y);
             }
         }
     }
@@ -271,14 +594,14 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *pixels)
 {
     /* 失败路径同样要通知 LVGL，否则它会一直等这一块发送完成。 */
     if (area == NULL || pixels == NULL || area->x1 < 0 || area->y1 < 0 ||
-        area->x2 >= (int32_t)TFT_WIDTH || area->y2 >= (int32_t)TFT_HEIGHT ||
+        area->x2 >= (int32_t)ILI9341_WIDTH || area->y2 >= (int32_t)ILI9341_HEIGHT ||
         area->x2 < area->x1 || area->y2 < area->y1) {
         ++errors;
         last_status = HAL_ERROR;
         lv_display_flush_ready(disp);
         return;
     }
-    /* 屏幕正在复位或等待重试：丢弃本帧，tft_spi_init 成功后整屏重新失效。 */
+    /* 屏幕正在复位或等待重试：丢弃本帧，ILI9341 就绪后重绘。 */
     if (!screen_ready) {
         lv_display_flush_ready(disp);
         return;
@@ -290,29 +613,28 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *pixels)
     uint32_t now = HAL_GetTick();
     HAL_StatusTypeDef status = HAL_OK;
 
-    /* 驱动内部转换区只有 TFT_AREA_MAX_ROWS 行，按块同步写完整个刷新区。 */
-    for (uint16_t row = 0U; row < height; row = (uint16_t)(row + TFT_AREA_MAX_ROWS)) {
+    for (uint16_t row = 0U; row < height; row = (uint16_t)(row + ILI9341_STRIPE_ROWS)) {
         uint16_t rows = (uint16_t)(height - row);
-        if (rows > TFT_AREA_MAX_ROWS) {
-            rows = TFT_AREA_MAX_ROWS;
+        if (rows > ILI9341_STRIPE_ROWS) {
+            rows = ILI9341_STRIPE_ROWS;
         }
-        status = tft_spi_write_area_rows((uint16_t)area->x1, (uint16_t)(area->y1 + row),
-                                         (uint16_t)area->x2,
-                                         row_pixels + (size_t)row * width, width, rows);
+        status = ili9341_write_rows((uint16_t)area->x1, (uint16_t)(area->y1 + row),
+                                    row_pixels + (size_t)row * width, width, rows);
         if (status != HAL_OK) {
             break;
         }
     }
 
-    if (status == HAL_OK && backlight_pending) {
-        status = tft_spi_backlight(true);
+    const bool last_flush = lv_display_flush_is_last(disp);
+    if (status == HAL_OK && backlight_pending && last_flush) {
+        status = ili9341_backlight(true);
         if (status == HAL_OK) {
             backlight_pending = false;
         }
     }
     if (status == HAL_OK) {
         last_status = HAL_OK;
-        if (lv_display_flush_is_last(disp)) {
+        if (last_flush) {
             ++completed_frames;
         }
     } else {
@@ -336,7 +658,7 @@ static bool lvgl_port_init(void)
     lv_init();
     lv_tick_set_cb(HAL_GetTick);
 
-    display = lv_display_create(TFT_WIDTH, TFT_HEIGHT);
+    display = lv_display_create(ILI9341_WIDTH, ILI9341_HEIGHT);
     if (display == NULL) {
         return false;
     }
@@ -350,11 +672,21 @@ static bool lvgl_port_init(void)
     }
     lv_timer_set_period(refresh_timer, ANIMATION_PERIOD_MS);
 
-    if (!build_scene(0U)) {
-        return false;
+    if (touch_available) {
+        touch_input = lv_indev_create();
+        if (touch_input != NULL) {
+            lv_indev_set_type(touch_input, LV_INDEV_TYPE_POINTER);
+            lv_indev_set_display(touch_input, display);
+            lv_indev_set_read_cb(touch_input, touch_read_cb);
+            lv_indev_set_mode(touch_input, LV_INDEV_MODE_EVENT);
+        }
     }
     animation_timer = lv_timer_create(animation_tick, ANIMATION_PERIOD_MS, NULL);
-    return animation_timer != NULL;
+    if (animation_timer == NULL) {
+        return false;
+    }
+    lv_timer_pause(animation_timer);
+    return build_scene(SCENE_DASHBOARD);
 }
 
 void tft_app_init(void)
@@ -365,11 +697,15 @@ void tft_app_init(void)
     max_render_ms = 0U;
     animation_started = HAL_GetTick();
     animation_phase = 0U;
-    animation = 0U;
-    requested_animation = 0U;
+    animation = SCENE_DASHBOARD;
+    requested_animation = SCENE_DASHBOARD;
+    dashboard_updated = animation_started - DASHBOARD_PERIOD_MS;
+    scene_retry_required = false;
     screen_ready = false;
     retry_required = false;
     backlight_pending = true;
+    touch_available = xpt2046_init() == HAL_OK;
+    touch_polled = animation_started - TOUCH_PERIOD_MS;
     lvgl_ready = lvgl_port_init();
     if (!lvgl_ready) {
         ++errors;
@@ -377,7 +713,7 @@ void tft_app_init(void)
         return;
     }
 
-    HAL_StatusTypeDef status = tft_spi_init();
+    HAL_StatusTypeDef status = ili9341_init();
     last_status = status == HAL_OK ? HAL_BUSY : status;
     if (status != HAL_OK) {
         record_failure(status, HAL_GetTick());
@@ -416,7 +752,7 @@ void tft_task(void)
         if ((uint32_t)(now - retry_since) < TFT_RETRY_MS) {
             return;
         }
-        HAL_StatusTypeDef status = tft_spi_init();
+        HAL_StatusTypeDef status = ili9341_init();
         if (status != HAL_OK) {
             record_failure(status, now);
             return;
@@ -428,7 +764,7 @@ void tft_task(void)
     }
 
     if (!screen_ready) {
-        HAL_StatusTypeDef status = tft_spi_poll();
+        HAL_StatusTypeDef status = ili9341_poll();
         if (status == HAL_BUSY) {
             last_status = HAL_BUSY;
             return;
@@ -439,19 +775,39 @@ void tft_task(void)
         }
         screen_ready = true;
         lv_obj_invalidate(lv_screen_active());
+        lv_obj_invalidate(lv_layer_top());
     }
 
-    if (requested_animation != animation) {
-        animation = requested_animation;
-        animation_phase = 0U;
-        animation_started = now;
-        if (!build_scene(animation)) {
-            record_failure(HAL_ERROR, now);
-            return;
+    if (requested_animation == animation) {
+        scene_retry_required = false;
+    } else if (!scene_retry_required || (uint32_t)(now - scene_retry_since) >= TFT_RETRY_MS) {
+        if (build_scene(requested_animation)) {
+            animation = requested_animation;
+            animation_phase = 0U;
+            animation_started = now;
+            scene_retry_required = false;
+            if (animation == SCENE_DASHBOARD) {
+                lv_timer_pause(animation_timer);
+                dashboard_updated = now - DASHBOARD_PERIOD_MS;
+            } else {
+                lv_timer_reset(animation_timer);
+                lv_timer_resume(animation_timer);
+            }
+            lv_obj_invalidate(lv_screen_active());
+        } else {
+            ++errors;
+            last_status = HAL_ERROR;
+            scene_retry_since = now;
+            scene_retry_required = true;
         }
-        lv_obj_invalidate(lv_screen_active());
     }
 
+    if (animation == SCENE_DASHBOARD && (uint32_t)(now - dashboard_updated) >= DASHBOARD_PERIOD_MS) {
+        dashboard_updated = now;
+        update_dashboard();
+    }
+
+    poll_touch();
     /* 同步发送完成再归还 LVGL 缓冲区；不在任务中忙等下一帧。 */
     uint32_t render_started = HAL_GetTick();
     (void)lv_timer_handler();
@@ -473,7 +829,12 @@ void tft_rtos_task(void *pvParameters)
     for (;;) {
         /* 取走累计按下次数，同时保留原来的周期刷新。 */
         const uint32_t presses = ulTaskNotifyTake(pdTRUE, 0U);
-        requested_animation = (uint8_t)((requested_animation + presses % 3U) % 3U);
+        if (presses != 0U && calibration_panel != NULL) {
+            close_calibration();
+            calibration_wait_release = true;
+        } else {
+            requested_animation = (uint8_t)((requested_animation + presses % SCENE_COUNT) % SCENE_COUNT);
+        }
         tft_task();
 
         /* 超期时阻塞至少一个 tick，避免连续补跑占满 CPU。 */
