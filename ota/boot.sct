@@ -1,0 +1,6 @@
+LR_BOOT 0x08000000 0x00004000 {
+  ER_BOOT 0x08000000 0x00004000 {
+    boot.o (BOOT_VECTORS, +First)
+    .ANY (+RO)
+  }
+}

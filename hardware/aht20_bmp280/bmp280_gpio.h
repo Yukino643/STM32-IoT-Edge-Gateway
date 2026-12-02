@@ -16,6 +16,7 @@ typedef enum {
 
 /* The caller owns I2C1 exclusively. address is the unshifted 7-bit address. */
 bmp280_gpio_result_t bmp280_gpio_transfer(I2C_HandleTypeDef *bus, uint8_t address,
-                                         uint8_t reg, uint8_t *data, uint16_t size, bool read);
+                                         uint8_t reg, uint8_t *data, uint16_t size,
+                                         bool read, bool keep_gpio);
 
 #endif

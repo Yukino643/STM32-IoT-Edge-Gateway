@@ -9,6 +9,7 @@ static unsigned aht_reads;
 static uint8_t calibrated, bmp_id = 0x58U;
 static int bad_crc, aht_busy, bmp_busy, aht_absent;
 static bool bmp_hal_absent, bmp_gpio_present, bmp_gpio_nvm_stuck, bmp_gpio_write_ignored;
+static bool expect_gpio_only, bmp_gpio_sample_nack;
 static uint8_t bmp_gpio_step;
 static uint32_t bmp_gpio_reset_at;
 
@@ -110,9 +111,11 @@ HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *handle, uint16_t address,
 }
 
 bmp280_gpio_result_t bmp280_gpio_transfer(I2C_HandleTypeDef *handle, uint8_t address,
-                                        uint8_t reg, uint8_t *data, uint16_t size, bool read)
+                                        uint8_t reg, uint8_t *data, uint16_t size,
+                                        bool read, bool keep_gpio)
 {
-    assert(handle == &bus && bmp_hal_absent && (address == 0x76U || address == 0x77U));
+    assert(handle == &bus && keep_gpio == expect_gpio_only && (address == 0x76U || address == 0x77U));
+    assert(keep_gpio || bmp_hal_absent);
     if (!bmp_gpio_present || address == 0x76U) {
         assert(read && reg == 0xD0U && size == 1U);
         return BMP280_GPIO_ADDRESS_NACK;
@@ -148,6 +151,9 @@ bmp280_gpio_result_t bmp280_gpio_transfer(I2C_HandleTypeDef *handle, uint8_t add
             bmp_gpio_step = 3U;
         } else if (reg == 0xF7U) {
             assert(bmp_gpio_step == 6U && now_ms - bmp_start >= 50U);
+            if (bmp_gpio_sample_nack) {
+                return BMP280_GPIO_ADDRESS_NACK;
+            }
         } else {
             assert(reg == 0xD0U && bmp_gpio_step == 0U);
         }
@@ -244,13 +250,18 @@ int main(void)
     aht_absent = 1;
     assert(aht20_bmp280_init(&sensor, &bus, wait_ms) == AHT20_BMP280_AHT_IO);
     bmp_hal_absent = false;
+    expect_gpio_only = true;
+    bmp_gpio_step = 0U;
     uint32_t pressure_pa = 87500U;
     assert(aht20_bmp280_read_pressure(&sensor, &pressure_pa) == AHT20_BMP280_INVALID_ARGUMENT);
     assert(aht20_bmp280_init_pressure(&sensor, &bus, wait_ms) == AHT20_BMP280_OK);
-    bmp_busy = 1;
-    assert(aht20_bmp280_read_pressure(&sensor, &pressure_pa) == AHT20_BMP280_BMP_TIMEOUT);
+    assert(sensor.bmp_uses_gpio && sensor.bmp_probe[0].address == 0U);
+    bmp_gpio_sample_nack = true;
+    assert(aht20_bmp280_read_pressure(&sensor, &pressure_pa) == AHT20_BMP280_BMP_IO);
     assert(pressure_pa == 87500U);
-    bmp_busy = 0;
+    bmp_gpio_sample_nack = false;
+    bmp_gpio_step = 0U;
+    assert(aht20_bmp280_init_pressure(&sensor, &bus, wait_ms) == AHT20_BMP280_OK);
     assert(aht20_bmp280_read_pressure(&sensor, &pressure_pa) == AHT20_BMP280_OK);
     assert(pressure_pa == 100653U);
     puts("Environment driver tests passed");

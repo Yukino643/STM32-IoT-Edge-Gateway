@@ -58,6 +58,22 @@ static bmp280_gpio_result_t stop_condition(uint32_t phase)
     return result;
 }
 
+static bmp280_gpio_result_t clear_bus(uint32_t phase)
+{
+    /* SDA stays released while SCL clocks out a possible unfinished byte. */
+    for (unsigned pulse = 0U; pulse < 9U; ++pulse) {
+        drive(SCL, GPIO_PIN_RESET, phase);
+        bmp280_gpio_result_t result = raise_scl(phase);
+        if (result != BMP280_GPIO_OK) {
+            return result;
+        }
+        if (HAL_GPIO_ReadPin(GPIOB, SDA) == GPIO_PIN_SET) {
+            return stop_condition(phase);
+        }
+    }
+    return BMP280_GPIO_SDA_LOW;
+}
+
 static bmp280_gpio_result_t clock_bit(GPIO_PinState output, GPIO_PinState *input, uint32_t phase)
 {
     drive(SDA, output, phase);
@@ -103,9 +119,15 @@ static bmp280_gpio_result_t read_byte(uint8_t *byte, bool last, uint32_t phase)
 }
 
 static bmp280_gpio_result_t transfer(uint8_t address, uint8_t reg, uint8_t *data,
-                                    uint16_t size, bool read, uint32_t phase)
+                                    uint16_t size, bool read, uint32_t phase, bool recover_bus)
 {
     bmp280_gpio_result_t result = start_condition(phase);
+    if (recover_bus && result == BMP280_GPIO_SDA_LOW) {
+        result = clear_bus(phase);
+        if (result == BMP280_GPIO_OK) {
+            result = start_condition(phase);
+        }
+    }
     if (result != BMP280_GPIO_OK) {
         return result;
     }
@@ -129,7 +151,8 @@ static bmp280_gpio_result_t transfer(uint8_t address, uint8_t reg, uint8_t *data
 }
 
 bmp280_gpio_result_t bmp280_gpio_transfer(I2C_HandleTypeDef *bus, uint8_t address,
-                                         uint8_t reg, uint8_t *data, uint16_t size, bool read)
+                                         uint8_t reg, uint8_t *data, uint16_t size,
+                                         bool read, bool keep_gpio)
 {
     if (bus == NULL || data == NULL || bus->Instance != I2C1 ||
         HAL_I2C_GetState(bus) != HAL_I2C_STATE_READY ||
@@ -159,10 +182,12 @@ bmp280_gpio_result_t bmp280_gpio_transfer(I2C_HandleTypeDef *bus, uint8_t addres
     HAL_GPIO_WritePin(GPIOB, SCL | SDA, GPIO_PIN_SET);
     __HAL_I2C_DISABLE(bus);
     HAL_GPIO_Init(GPIOB, &pins);
-    bmp280_gpio_result_t result = transfer(address, reg, data, size, read, phase);
+    bmp280_gpio_result_t result = transfer(address, reg, data, size, read, phase, keep_gpio);
     HAL_GPIO_WritePin(GPIOB, SCL | SDA, GPIO_PIN_SET);
-    pins.Mode = GPIO_MODE_AF_OD;
-    HAL_GPIO_Init(GPIOB, &pins);
-    __HAL_I2C_ENABLE(bus);
+    if (!keep_gpio) {
+        pins.Mode = GPIO_MODE_AF_OD;
+        HAL_GPIO_Init(GPIOB, &pins);
+        __HAL_I2C_ENABLE(bus);
+    }
     return result;
 }

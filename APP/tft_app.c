@@ -54,7 +54,8 @@ typedef struct {
     lv_obj_t *radar_blips[3];
 } scene_refs_t;
 
-static uint16_t draw_buffer[ILI9341_WIDTH * LVGL_BUFFER_LINES];
+/* LVGL requires stronger alignment than uint16_t may get from the linker. */
+_Alignas(LV_DRAW_BUF_ALIGN) static uint16_t draw_buffer[ILI9341_WIDTH * LVGL_BUFFER_LINES];
 static lv_display_t *display;
 static lv_indev_t *touch_input;
 static lv_timer_t *animation_timer;
@@ -68,7 +69,7 @@ static uint32_t dashboard_updated;
 static uint32_t errors;
 static uint32_t frames;
 /* 与动画回调次数分开：仅成功送完一次刷新最后一块才累计 completed_frames。 */
-static uint32_t completed_frames;
+static volatile uint32_t completed_frames;
 static uint32_t max_render_ms;
 static uint32_t animation_started;
 static uint16_t animation_phase;
@@ -666,6 +667,9 @@ static bool lvgl_port_init(void)
     lv_display_set_flush_cb(display, flush_cb);
     lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer),
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
+    if (lv_display_get_buf_active(display) == NULL) {
+        return false;
+    }
     lv_timer_t *refresh_timer = lv_display_get_refr_timer(display);
     if (refresh_timer == NULL) {
         return false;

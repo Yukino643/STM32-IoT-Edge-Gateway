@@ -2,6 +2,8 @@
 /backups/
 /MDK-ARM/F407ZGT6_example/
 /MDK-ARM/build/
+/MDK-ARM/ota-build-*.uvprojx
+/MDK-ARM/DebugConfig/gateway-slot-*_STM32F407ZGTx_*.dbgconf
 /MDK-ARM/.vscode/*.log
 /MDK-ARM/.vscode/*.lock
 *.uvguix.*

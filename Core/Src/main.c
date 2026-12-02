@@ -154,7 +154,13 @@ int main(void)
   {
     Error_Handler();
   }
-  if (xTaskCreate(dtu_rtos_task, "dtu_task", 512U, NULL, 2U, &dtu_handle) != pdPASS)
+#ifdef GATEWAY_OTA_REMOTE_SOURCE
+  /* The DTU task verifies the signed release and hashes the Flash readback. */
+  const configSTACK_DEPTH_TYPE dtu_stack_words = 2048U;
+#else
+  const configSTACK_DEPTH_TYPE dtu_stack_words = 512U;
+#endif
+  if (xTaskCreate(dtu_rtos_task, "dtu_task", dtu_stack_words, NULL, 2U, &dtu_handle) != pdPASS)
   {
     Error_Handler();
   }

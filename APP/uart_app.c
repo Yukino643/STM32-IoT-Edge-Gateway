@@ -67,7 +67,8 @@ static HAL_StatusTypeDef start_rx(uart_port_t *port)
     return HAL_UART_Receive_IT(port->uart, &port->rx_byte, 1U);
 }
 
-static HAL_StatusTypeDef init_rx(UART_HandleTypeDef *uart, uint8_t *storage, uint16_t size)
+static HAL_StatusTypeDef init_rx(UART_HandleTypeDef *uart, uint8_t *dma_storage, uint16_t dma_size,
+                                uint8_t *rx_storage, size_t rx_capacity)
 {
     if (uart == NULL) {
         return HAL_ERROR;
@@ -83,13 +84,17 @@ static HAL_StatusTypeDef init_rx(UART_HandleTypeDef *uart, uint8_t *storage, uin
         return HAL_ERROR;
     }
     memset(port, 0, sizeof(*port));
-    if (ringbuffer_init(&port->rx, port->rx_storage, sizeof(port->rx_storage)) != RB_OK) {
+    if (rx_storage == NULL) {
+        rx_storage = port->rx_storage;
+        rx_capacity = sizeof(port->rx_storage);
+    }
+    if (ringbuffer_init(&port->rx, rx_storage, rx_capacity) != RB_OK) {
         unlock_irqs(saved);
         return HAL_ERROR;
     }
     port->uart = uart;
-    port->dma_storage = storage;
-    port->dma_size = size;
+    port->dma_storage = dma_storage;
+    port->dma_size = dma_size;
     __HAL_UART_CLEAR_OREFLAG(uart);
     HAL_StatusTypeDef status = start_rx(port);
     if (status != HAL_OK) {
@@ -101,17 +106,19 @@ static HAL_StatusTypeDef init_rx(UART_HandleTypeDef *uart, uint8_t *storage, uin
 
 HAL_StatusTypeDef uart_rx_init_it(UART_HandleTypeDef *uart)
 {
-    return init_rx(uart, NULL, 0U);
+    return init_rx(uart, NULL, 0U, NULL, 0U);
 }
 
-HAL_StatusTypeDef uart_rx_init_dma(UART_HandleTypeDef *uart, uint8_t *storage, uint16_t size)
+HAL_StatusTypeDef uart_rx_init_dma(UART_HandleTypeDef *uart, uint8_t *dma_storage, uint16_t dma_size,
+                                  uint8_t *rx_storage, size_t rx_capacity)
 {
-    if (uart == NULL || storage == NULL || size < 2U || (size & 1U) != 0U ||
-        size > UART_RX_CAPACITY || uart->hdmarx == NULL ||
+    const size_t capacity = rx_storage == NULL ? UART_RX_CAPACITY : rx_capacity;
+    if (uart == NULL || dma_storage == NULL || dma_size < 2U || (dma_size & 1U) != 0U ||
+        dma_size > capacity || uart->hdmarx == NULL ||
         uart->hdmarx->Init.Mode != DMA_CIRCULAR) {
         return HAL_ERROR;
     }
-    return init_rx(uart, storage, size);
+    return init_rx(uart, dma_storage, dma_size, rx_storage, rx_capacity);
 }
 
 HAL_StatusTypeDef uart_poll(UART_HandleTypeDef *uart, bool *broken)

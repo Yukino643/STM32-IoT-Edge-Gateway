@@ -107,7 +107,8 @@ static HAL_StatusTypeDef bmp280_io(aht20_bmp280_t *sensor, uint8_t reg,
     uint32_t hal_error = 0U;
     const uint8_t address = (uint8_t)(sensor->bmp_address >> 1);
     if (sensor->bmp_uses_gpio) {
-        sensor->bmp_gpio_result = bmp280_gpio_transfer(sensor->bus, address, reg, data, size, read);
+        sensor->bmp_gpio_result = bmp280_gpio_transfer(sensor->bus, address, reg, data, size,
+                                                      read, sensor->bmp_gpio_only);
         status = sensor->bmp_gpio_result == BMP280_GPIO_OK ? HAL_OK : HAL_ERROR;
     } else {
         status = read ? HAL_I2C_Mem_Read(sensor->bus, sensor->bmp_address, reg,
@@ -212,14 +213,22 @@ static aht20_bmp280_status_t bmp280_start_normal(aht20_bmp280_t *sensor)
     return AHT20_BMP280_OK;
 }
 
+static void bmp280_use_gpio(aht20_bmp280_t *sensor)
+{
+    sensor->bmp_uses_gpio = true;
+    sensor->bmp_gpio_attempted = true;
+    sensor->bmp_gpio_probe[0] = BMP280_GPIO_NOT_PROBED;
+    sensor->bmp_gpio_probe[1] = BMP280_GPIO_NOT_PROBED;
+}
+
 static aht20_bmp280_status_t bmp280_init(aht20_bmp280_t *sensor)
 {
+    if (sensor->bmp_gpio_only) {
+        bmp280_use_gpio(sensor);
+    }
     aht20_bmp280_status_t status = bmp280_probe(sensor);
-    if (status == AHT20_BMP280_BMP_IO) {
-        sensor->bmp_uses_gpio = true;
-        sensor->bmp_gpio_attempted = true;
-        sensor->bmp_gpio_probe[0] = BMP280_GPIO_NOT_PROBED;
-        sensor->bmp_gpio_probe[1] = BMP280_GPIO_NOT_PROBED;
+    if (status == AHT20_BMP280_BMP_IO && !sensor->bmp_uses_gpio) {
+        bmp280_use_gpio(sensor);
         status = bmp280_probe(sensor);
     }
     if (status != AHT20_BMP280_OK) {
@@ -314,7 +323,7 @@ aht20_bmp280_status_t aht20_bmp280_init_pressure(aht20_bmp280_t *sensor,
     if (sensor == NULL || bus == NULL || wait_ms == NULL) {
         return AHT20_BMP280_INVALID_ARGUMENT;
     }
-    *sensor = (aht20_bmp280_t){.bus = bus, .wait_ms = wait_ms};
+    *sensor = (aht20_bmp280_t){.bus = bus, .wait_ms = wait_ms, .bmp_gpio_only = true};
     const aht20_bmp280_status_t status = bmp280_init(sensor);
     if (status != AHT20_BMP280_OK) {
         sensor->bus = NULL;

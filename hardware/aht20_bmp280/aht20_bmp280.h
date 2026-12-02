@@ -44,6 +44,7 @@ typedef struct {
     bmp280_io_result_t bmp_probe[2];
     HAL_StatusTypeDef bmp_address_probe[2];
     bool bmp_uses_gpio;
+    bool bmp_gpio_only;
     bool bmp_gpio_attempted;
     bmp280_gpio_result_t bmp_gpio_result;
     bmp280_gpio_result_t bmp_gpio_probe[2];
@@ -57,7 +58,7 @@ aht20_bmp280_status_t aht20_bmp280_init(aht20_bmp280_t *sensor,
 aht20_bmp280_status_t aht20_bmp280_read(aht20_bmp280_t *sensor,
                                        aht20_bmp280_sample_t *sample);
 
-/* 独占 I2C 总线的任务可单独初始化 BMP280。采样失败时保留输出值。 */
+/* 独占 I2C1 的气压任务使用 PB6/PB7 软件 I2C，并保留 GPIO 模式。 */
 aht20_bmp280_status_t aht20_bmp280_init_pressure(aht20_bmp280_t *sensor,
                                                 I2C_HandleTypeDef *bus, void (*wait_ms)(uint32_t));
 aht20_bmp280_status_t aht20_bmp280_read_pressure(aht20_bmp280_t *sensor, uint32_t *pressure_pa);

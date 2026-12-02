@@ -28,7 +28,8 @@ typedef struct {
  * 仅支持 Circular + 字节宽度，保留 HT/TC/IDLE 中断；消费端只有一个上下文。
  */
 HAL_StatusTypeDef uart_rx_init_it(UART_HandleTypeDef *uart);
-HAL_StatusTypeDef uart_rx_init_dma(UART_HandleTypeDef *uart, uint8_t *storage, uint16_t size);
+HAL_StatusTypeDef uart_rx_init_dma(UART_HandleTypeDef *uart, uint8_t *dma_storage, uint16_t dma_size,
+                                  uint8_t *rx_storage, size_t rx_capacity);
 /* 单一任务/主循环调用：恢复 RX；broken 通知应用丢弃协议半帧。
  * DMA Abort 可能等待硬件停止，因此恢复时保持系统中断可运行。 */
 HAL_StatusTypeDef uart_poll(UART_HandleTypeDef *uart, bool *broken);
