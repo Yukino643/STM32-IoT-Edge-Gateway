@@ -43,7 +43,7 @@
 #endif
 
 #define DTU_POLL_MS 2U
-#define DTU_TELEMETRY_PERIOD_MS 1000U
+#define DTU_TELEMETRY_PERIOD_MS 3000U
 #define DTU_RS485_PERIOD_MS 2000U
 #define DTU_TX_GAP_MS 200U
 #define DTU_MAX_PENDING_REPLIES 8U
@@ -87,10 +87,6 @@ static uint32_t last_tx_ms;
 #ifdef DTU_TELEMETRY_ENABLED
 static uint32_t last_telemetry_ms;
 static uint32_t last_rs485_ms;
-static bool have_sent_modbus;
-static uint32_t last_sent_modbus_ms;
-static bool have_sent_pressure;
-static uint32_t last_sent_pressure_ms;
 #define DTU_JSON_PREFIX "{\"device_id\":\"gateway-01\",\"token\":\""
 #ifdef DTU_FLASH_CREDENTIAL
 #define DTU_JSON DTU_JSON_PREFIX "%.48s\""
@@ -111,6 +107,24 @@ _Static_assert(sizeof(DTU_JSON_PREFIX "\"" ",\"rs485\":{\"station\":247,\"status
 
 /* 由 DTU 任务更新，供调试器查看。 */
 volatile dtu_app_stats_t dtu_app_stats;
+
+static dtu_report_t reports[DTU_REPORT_COUNT];
+static uint32_t report_sequence;
+
+bool dtu_app_next_report(uint32_t after, dtu_report_t *report)
+{
+    bool available = false;
+    taskENTER_CRITICAL();
+    const uint32_t pending = report_sequence - after;
+    if (pending != 0U) {
+        const uint32_t sequence = pending > DTU_REPORT_COUNT
+            ? report_sequence - DTU_REPORT_COUNT + 1U : after + 1U;
+        *report = reports[(sequence - 1U) % DTU_REPORT_COUNT];
+        available = true;
+    }
+    taskEXIT_CRITICAL();
+    return available;
+}
 
 HAL_StatusTypeDef dtu_app_init(void)
 {
@@ -475,10 +489,8 @@ void dtu_app_poll(void)
     } else {
         char payload[UART_TX_CAPACITY];
         if (environment_due) {
-            send_modbus = rs485_app_get_sample(&sample) == MODBUS_OK &&
-                          (!have_sent_modbus || sample.sampled_ms != last_sent_modbus_ms);
-            send_pressure = environment_app_get_sample(&pressure) == ENVIRONMENT_APP_READY &&
-                            (!have_sent_pressure || pressure.sampled_ms != last_sent_pressure_ms);
+            send_modbus = rs485_app_get_sample(&sample) == MODBUS_OK;
+            send_pressure = environment_app_get_sample(&pressure) == ENVIRONMENT_APP_READY;
             if (!send_modbus && !send_pressure) {
                 last_telemetry_ms = now;
             }
@@ -515,13 +527,19 @@ void dtu_app_poll(void)
             ++dtu_app_stats.pong_started;
 #ifdef DTU_TELEMETRY_ENABLED
         } else {
-            if (send_modbus) {
-                last_sent_modbus_ms = sample.sampled_ms;
-                have_sent_modbus = true;
-            }
-            if (send_pressure) {
-                last_sent_pressure_ms = pressure.sampled_ms;
-                have_sent_pressure = true;
+            if (send_modbus || send_pressure) {
+                dtu_report_t report = {
+                    .sent_ms = now,
+                    .pressure_pa = send_pressure ? pressure.pressure_pa : 0U,
+                    .temperature_deci_c = send_modbus ? sample.temperature_deci_c : 0,
+                    .humidity_deci_pct = send_modbus ? sample.humidity_deci_pct : 0U,
+                    .has_modbus = send_modbus,
+                    .has_pressure = send_pressure,
+                };
+                taskENTER_CRITICAL();
+                report.sequence = ++report_sequence;
+                reports[(report.sequence - 1U) % DTU_REPORT_COUNT] = report;
+                taskEXIT_CRITICAL();
             }
             ++dtu_app_stats.telemetry_started;
 #endif

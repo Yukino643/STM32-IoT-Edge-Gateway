@@ -5,8 +5,8 @@
 #include <stddef.h>
 #include "stm32f4xx_hal.h"
 
-#define ILI9341_WIDTH 240U
-#define ILI9341_HEIGHT 320U
+#define ILI9341_WIDTH 320U
+#define ILI9341_HEIGHT 240U
 #define ILI9341_STRIPE_ROWS 8U
 
 /* Owned by the display task. Poll returns HAL_BUSY during reset and sleep-out. */

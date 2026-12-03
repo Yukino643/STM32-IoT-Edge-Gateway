@@ -1,0 +1,21 @@
+name: edge_gateway_app
+description: "STM32 edge gateway telemetry."
+publish_to: none
+version: 0.7.0+4007
+
+environment:
+  sdk: ^3.11.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.2
+  fl_chart: ^1.2.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

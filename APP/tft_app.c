@@ -1,4 +1,5 @@
 #include "tft_app.h"
+#include "dtu_app.h"
 #include "environment_app.h"
 #include "rs485_app.h"
 #include "ili9341.h"
@@ -30,6 +31,7 @@ static const int8_t sine_q7[32] = {
 };
 
 enum {
+    SCENE_UPLINK,
     SCENE_DASHBOARD,
     SCENE_ORBIT,
     SCENE_AURORA,
@@ -54,6 +56,12 @@ typedef struct {
     lv_obj_t *radar_blips[3];
 } scene_refs_t;
 
+typedef struct {
+    lv_obj_t *card;
+    lv_obj_t *stamp;
+    lv_obj_t *values[3];
+} report_card_t;
+
 /* LVGL requires stronger alignment than uint16_t may get from the linker. */
 _Alignas(LV_DRAW_BUF_ALIGN) static uint16_t draw_buffer[ILI9341_WIDTH * LVGL_BUFFER_LINES];
 static lv_display_t *display;
@@ -61,6 +69,10 @@ static lv_indev_t *touch_input;
 static lv_timer_t *animation_timer;
 static scene_refs_t active_scene;
 static char dashboard_text[ROW_COUNT][24];
+static report_card_t report_cards[DTU_REPORT_COUNT];
+static lv_obj_t *report_waiting;
+static uint32_t shown_report;
+static unsigned next_card;
 static lv_point_precise_t aurora_points[3][AURORA_POINT_COUNT];
 static lv_point_precise_t radar_points[2];
 static uint32_t retry_since;
@@ -87,7 +99,7 @@ static bool touch_pressed;
 static lv_point_t touch_point;
 static uint32_t touch_polled;
 
-static const lv_point_t calibration_targets[] = {{24, 28}, {215, 28}, {24, 291}, {215, 291}};
+static const lv_point_t calibration_targets[] = {{28, 24}, {291, 24}, {28, 215}, {291, 215}};
 static xpt2046_point_t calibration_raw[4];
 static int32_t calibration_det;
 static lv_obj_t *calibration_panel;
@@ -150,10 +162,104 @@ static lv_obj_t *create_label(lv_obj_t *parent, const char *text, int32_t y)
     return label;
 }
 
+static lv_obj_t *create_report_label(lv_obj_t *parent, const char *text,
+                                    int32_t x, int32_t y, uint32_t color)
+{
+    lv_obj_t *label = create_label(parent, text, y);
+    if (label != NULL) {
+        lv_obj_set_x(label, x);
+        lv_obj_set_style_text_color(label, lv_color_hex(color), LV_PART_MAIN);
+    }
+    return label;
+}
+
+static bool create_report_scene(lv_obj_t *screen, report_card_t *cards, lv_obj_t **waiting)
+{
+    static const struct {
+        uint32_t fill;
+        uint32_t border;
+    } colors[DTU_REPORT_COUNT] = {
+        {0x61B9FF, 0x1670D5},
+        {0x40E4A3, 0x00835B},
+        {0xFFBA50, 0xA95100},
+        {0xFC85CB, 0xB3317E},
+    };
+    static const int32_t value_x[] = {12, 99, 184};
+    for (unsigned i = 0U; i < DTU_REPORT_COUNT; ++i) {
+        report_card_t *row = &cards[i];
+        row->card = create_shape(screen, 10, 28 + (int32_t)i * 44,
+                                 ILI9341_WIDTH - 20U, 40,
+                                 colors[i].fill, colors[i].border, 2, 11);
+        if (row->card == NULL) {
+            return false;
+        }
+        row->stamp = create_report_label(row->card, "", 12, 2, 0x23354B);
+        if (row->stamp == NULL) {
+            return false;
+        }
+        for (unsigned field = 0U; field < 3U; ++field) {
+            row->values[field] = create_report_label(row->card, "", value_x[field],
+                                                     19, 0x0D1928);
+            if (row->values[field] == NULL) {
+                return false;
+            }
+        }
+        lv_obj_set_hidden(row->card, true);
+    }
+    *waiting = create_report_label(screen, "Waiting for first report", 0, 0, 0xCCD8E4);
+    if (*waiting == NULL) {
+        return false;
+    }
+    lv_obj_center(*waiting);
+    return true;
+}
+
+static void update_reports(void)
+{
+    dtu_report_t report;
+    if (!dtu_app_next_report(shown_report, &report)) {
+        return;
+    }
+    report_card_t *row = &report_cards[next_card];
+    const unsigned long seconds = report.sent_ms / 1000U;
+    const int temperature = report.temperature_deci_c;
+    const unsigned magnitude = (unsigned)(temperature < 0 ? -temperature : temperature);
+    const unsigned humidity = report.humidity_deci_pct;
+    const unsigned long pressure = report.pressure_pa;
+    char text[32];
+
+    snprintf(text, sizeof(text), "#%lu  UP %02lu:%02lu:%02lu",
+             (unsigned long)report.sequence, seconds / 3600UL,
+             seconds / 60UL % 60UL, seconds % 60UL);
+    lv_label_set_text(row->stamp, text);
+    if (report.has_modbus) {
+        snprintf(text, sizeof(text), "T %s%u.%u C", temperature < 0 ? "-" : "",
+                 magnitude / 10U, magnitude % 10U);
+        lv_label_set_text(row->values[0], text);
+        snprintf(text, sizeof(text), "H %u.%u%%", humidity / 10U, humidity % 10U);
+        lv_label_set_text(row->values[1], text);
+    } else {
+        lv_label_set_text_static(row->values[0], "T --");
+        lv_label_set_text_static(row->values[1], "H --");
+    }
+    if (report.has_pressure) {
+        snprintf(text, sizeof(text), "P %lu.%02lu hPa", pressure / 100UL, pressure % 100UL);
+        lv_label_set_text(row->values[2], text);
+    } else {
+        lv_label_set_text_static(row->values[2], "P --");
+    }
+    if (shown_report == 0U) {
+        lv_obj_set_hidden(report_waiting, true);
+    }
+    lv_obj_set_hidden(row->card, false);
+    shown_report = report.sequence;
+    next_card = (next_card + 1U) % DTU_REPORT_COUNT;
+}
+
 static bool create_dashboard_scene(lv_obj_t *screen, scene_refs_t *refs)
 {
     static const char *const waiting[ROW_COUNT] = {"T: --", "H: --", "P: --", "MB: WAIT"};
-    static const int32_t rows[ROW_COUNT] = {52, 92, 132, 182};
+    static const int32_t rows[ROW_COUNT] = {52, 88, 124, 160};
     for (unsigned i = 0U; i < ROW_COUNT; ++i) {
         refs->readings[i] = create_label(screen, waiting[i], rows[i]);
         if (refs->readings[i] == NULL) {
@@ -318,7 +424,7 @@ static const char *page_control_text(void)
 
 static bool create_page_control(lv_obj_t *screen, scene_refs_t *refs)
 {
-    lv_obj_t *control = create_shape(screen, 24, 254, 192, 48, 0x124156, 0x286781, 1, 5);
+    lv_obj_t *control = create_shape(screen, 64, 204, 192, 32, 0x124156, 0x286781, 1, 7);
     if (control == NULL) {
         return false;
     }
@@ -336,7 +442,9 @@ static bool create_page_control(lv_obj_t *screen, scene_refs_t *refs)
 
 static bool build_scene(uint8_t scene)
 {
-    static const char *const titles[SCENE_COUNT] = {"GATEWAY", "01 ORBIT", "02 AURORA", "03 RADAR"};
+    static const char *const titles[SCENE_COUNT] = {
+        "4G UPLINK", "LIVE READINGS", "01 ORBIT", "02 AURORA", "03 RADAR"
+    };
     if (scene >= SCENE_COUNT) {
         return false;
     }
@@ -347,17 +455,23 @@ static bool build_scene(uint8_t scene)
         return false;
     }
 
-    lv_obj_set_style_bg_color(screen, lv_color_hex(0x07121F), LV_PART_MAIN);
+    const bool uplink = scene == SCENE_UPLINK;
+    lv_obj_set_style_bg_color(screen, lv_color_hex(uplink ? 0x151C25 : 0x07121F), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_scrollable(screen, false);
 
     scene_refs_t next = {0};
+    report_card_t cards[DTU_REPORT_COUNT];
+    lv_obj_t *waiting = NULL;
     bool ready = false;
-    if (create_label(screen, titles[scene], 16) != NULL) {
-        if (scene == SCENE_DASHBOARD) {
+    if (create_report_label(screen, titles[scene], 16, uplink ? 9 : 16,
+                            uplink ? 0xF4F8FC : 0xC9F4FF) != NULL) {
+        if (uplink) {
+            ready = create_report_scene(screen, cards, &waiting);
+        } else if (scene == SCENE_DASHBOARD) {
             ready = create_dashboard_scene(screen, &next);
         } else {
-            lv_obj_t *canvas = create_shape(screen, 56, 70, 128, 128, 0U, 0U, 0, 0);
+            lv_obj_t *canvas = create_shape(screen, 96, 58, 128, 128, 0U, 0U, 0, 0);
             if (canvas != NULL) {
                 switch (scene) {
                 case SCENE_ORBIT:  ready = create_orbit_scene(canvas, &next); break;
@@ -375,7 +489,12 @@ static bool build_scene(uint8_t scene)
 
     lv_screen_load_anim(screen, LV_SCREEN_LOAD_ANIM_NONE, 0U, 0U, true);
     active_scene = next;
-    if (scene == SCENE_DASHBOARD) {
+    if (uplink) {
+        memcpy(report_cards, cards, sizeof(report_cards));
+        report_waiting = waiting;
+        shown_report = 0U;
+        next_card = 0U;
+    } else if (scene == SCENE_DASHBOARD) {
         memset(dashboard_text, 0, sizeof(dashboard_text));
     }
     return true;
@@ -535,7 +654,7 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 static void animation_tick(lv_timer_t *timer)
 {
     LV_UNUSED(timer);
-    if (animation == SCENE_DASHBOARD) {
+    if (animation <= SCENE_DASHBOARD) {
         return;
     }
     /* 无符号差值支持 HAL tick 回绕；刷新忙时跳到当前相位，不补跑旧帧。
@@ -690,7 +809,7 @@ static bool lvgl_port_init(void)
         return false;
     }
     lv_timer_pause(animation_timer);
-    return build_scene(SCENE_DASHBOARD);
+    return build_scene(SCENE_UPLINK);
 }
 
 void tft_app_init(void)
@@ -701,8 +820,8 @@ void tft_app_init(void)
     max_render_ms = 0U;
     animation_started = HAL_GetTick();
     animation_phase = 0U;
-    animation = SCENE_DASHBOARD;
-    requested_animation = SCENE_DASHBOARD;
+    animation = SCENE_UPLINK;
+    requested_animation = SCENE_UPLINK;
     dashboard_updated = animation_started - DASHBOARD_PERIOD_MS;
     scene_retry_required = false;
     screen_ready = false;
@@ -790,7 +909,7 @@ void tft_task(void)
             animation_phase = 0U;
             animation_started = now;
             scene_retry_required = false;
-            if (animation == SCENE_DASHBOARD) {
+            if (animation <= SCENE_DASHBOARD) {
                 lv_timer_pause(animation_timer);
                 dashboard_updated = now - DASHBOARD_PERIOD_MS;
             } else {
@@ -806,9 +925,13 @@ void tft_task(void)
         }
     }
 
-    if (animation == SCENE_DASHBOARD && (uint32_t)(now - dashboard_updated) >= DASHBOARD_PERIOD_MS) {
+    if (animation <= SCENE_DASHBOARD && (uint32_t)(now - dashboard_updated) >= DASHBOARD_PERIOD_MS) {
         dashboard_updated = now;
-        update_dashboard();
+        if (animation == SCENE_UPLINK) {
+            update_reports();
+        } else {
+            update_dashboard();
+        }
     }
 
     poll_touch();

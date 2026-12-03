@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>网关 OTA 管理</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #172622; background: #f6f8f7; font: 15px system-ui, sans-serif; }
+    main { width: min(960px, 100% - 32px); margin: 38px auto; }
+    h1 { font-size: 28px; margin: 0 0 20px; }
+    h2 { font-size: 18px; margin: 0 0 14px; }
+    section { border-top: 1px solid #dbe3e0; padding: 20px 0; }
+    form, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    input, select, button { min-height: 38px; max-width: 100%; padding: 7px 12px; font: inherit;
+      color: inherit; border: 1px solid #a8b8b2; border-radius: 5px; background: white; }
+    button { cursor: pointer; }
+    button.primary { background: #176451; border-color: #176451; color: white; }
+    button:disabled { opacity: .5; cursor: default; }
+    dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 14px; margin: 0; }
+    dt, #transfer, #error { color: #4c625b; }
+    dd { margin: 6px 0 0; font-weight: 650; }
+    #error:not(:empty) { color: #a32c29; min-height: 20px; }
+    #job-state { font-weight: 650; margin: 18px 0 6px; }
+    progress { width: 100%; height: 14px; accent-color: #176451; }
+    .table-scroll { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; text-align: left; white-space: nowrap; }
+    th, td { border-bottom: 1px solid #dbe3e0; padding: 10px 14px 10px 0; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>网关 OTA 管理</h1>
+  <form id="login" hidden>
+    <label for="token">管理令牌</label>
+    <input id="token" type="password" autocomplete="off" required>
+    <button class="primary">登录</button>
+  </form>
+  <p id="error" role="alert"></p>
+  <div id="console" hidden>
+    <button id="logout" type="button">退出登录</button>
+    <section aria-labelledby="device-title">
+      <h2 id="device-title">设备 gateway-01</h2>
+      <dl>
+        <div><dt>已确认版本</dt><dd id="running">—</dd></div>
+        <div><dt>当前槽位</dt><dd id="slot">—</dd></div>
+        <div><dt>最低允许版本</dt><dd id="floor">—</dd></div>
+        <div><dt>最近设备确认回报</dt><dd id="seen">—</dd></div>
+      </dl>
+    </section>
+    <section aria-labelledby="deploy-title">
+      <h2 id="deploy-title">固件下发</h2>
+      <div class="actions">
+        <label for="release">版本</label>
+        <select id="release"></select>
+        <button id="deploy" class="primary" disabled>下发 OTA</button>
+        <button id="stop" hidden>停止提供固件</button>
+      </div>
+      <p id="job-state" role="status"></p>
+      <progress id="progress" aria-label="设备已写入进度" max="100" value="0" hidden></progress>
+      <p id="transfer"></p>
+    </section>
+    <section aria-labelledby="history-title">
+      <h2 id="history-title">升级历史</h2>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>版本</th><th>槽位</th><th>状态</th><th>发起时间</th><th>最后更新</th></tr></thead>
+          <tbody id="history"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const labels = {
+    waiting: "等待设备下载", downloading: "下载中", confirming: "等待设备确认",
+    succeeded: "升级成功", failed: "目标版本未确认，设备仍运行旧版本",
+    blocked: "设备拒绝该版本", stopped: "已停止提供固件"
+  };
+  const errors = {
+    UPGRADE_IN_PROGRESS: "已有升级任务在运行",
+    VERSION_NOT_ABOVE_FLOOR: "目标版本须高于设备最低允许版本"
+  };
+  let activeJob = null, busy = false, timer, versionList;
+
+  function time(value) {
+    return value ? new Date(value).toLocaleString() : "—";
+  }
+
+  async function api(path, data, token) {
+    const options = {headers: {}};
+    if (token) options.headers.Authorization = `Bearer ${token}`;
+    if (data !== undefined || path === "login" || path === "logout") {
+      options.method = "POST";
+    }
+    if (data !== undefined) {
+      options.headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(data);
+    }
+    const response = await fetch(`/api/ota/${path}`, options);
+    const result = await response.json();
+    if (!response.ok) {
+      const message = response.status === 401
+        ? (path === "login" ? "管理令牌无效" : "登录已过期，请重新登录")
+        : errors[result.code] ?? `请求失败 (${response.status})`;
+      throw Object.assign(new Error(message), {status: response.status});
+    }
+    return result.data;
+  }
+
+  function render({device, releases, jobs}) {
+    const job = jobs[0];
+    activeJob = job && ["waiting", "downloading", "confirming"].includes(job.status) ? job : null;
+    $("running").textContent = device ? `v${device.version}` : "等待设备回报";
+    $("slot").textContent = device?.slot ?? "—";
+    $("floor").textContent = device ? `v${device.floor}` : "—";
+    $("seen").textContent = time(device?.seen_at);
+    const versions = JSON.stringify([device?.floor, releases]);
+    if (versions !== versionList) {
+      versionList = versions;
+      const select = $("release");
+      const selected = select.value;
+      select.replaceChildren(new Option(releases.length ? "选择固件" : "暂无固件", ""));
+      for (const release of releases) {
+        const old = device && release.version <= device.floor;
+        const option = new Option(`v${release.version}${old ? "（低于或等于设备版本门槛）" : ""}`, release.version);
+        option.disabled = !!old;
+        select.append(option);
+      }
+      if ([...select.options].some((option) => option.value === selected && !option.disabled)) select.value = selected;
+    }
+    updateControls();
+    const stale = activeJob && activeJob.status !== "waiting" &&
+      Date.now() - Date.parse(activeJob.updated_at) > 90000;
+    $("job-state").textContent = job
+      ? `v${job.version} · ${labels[job.status]}${stale ? " · 暂无新回报" : ""}` : "暂无升级任务";
+    $("progress").hidden = !job?.size;
+    $("progress").value = job?.size ? 100 * job.written / job.size : 0;
+    $("transfer").textContent = job?.size
+      ? `已回报写入 ${job.written.toLocaleString()} / ${job.size.toLocaleString()} 字节 · ${time(job.updated_at)}`
+      : job ? `最后更新 ${time(job.updated_at)}` : "";
+    const rows = jobs.map((entry) => {
+      const row = document.createElement("tr");
+      for (const value of [`v${entry.version}`, entry.slot ?? "—", labels[entry.status],
+        time(entry.created_at), time(entry.updated_at)]) {
+        row.insertCell().textContent = value;
+      }
+      return row;
+    });
+    $("history").replaceChildren(...rows);
+  }
+
+  function updateControls() {
+    $("deploy").disabled = busy || !!activeJob || !$("release").value;
+    $("stop").hidden = !activeJob;
+    $("stop").disabled = busy;
+  }
+
+  function setLoggedIn(loggedIn) {
+    $("login").hidden = loggedIn;
+    $("console").hidden = !loggedIn;
+  }
+
+  async function refresh(action, mode) {
+    clearTimeout(timer);
+    if (busy) return;
+    busy = true;
+    $("logout").disabled = true;
+    updateControls();
+    try {
+      if (action) await action();
+      if (mode !== "logout") render(await api("console"));
+      setLoggedIn(mode !== "logout");
+      $("error").textContent = "";
+    } catch (error) {
+      if (error.status === 401 || mode === "initial") setLoggedIn(false);
+      $("error").textContent = mode === "initial" && error.status === 401 ? "" : error.message;
+    } finally {
+      busy = false;
+      $("logout").disabled = false;
+      updateControls();
+      if (!$("console").hidden) timer = setTimeout(refresh, 1500);
+    }
+  }
+
+  $("login").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const token = $("token").value.trim();
+    $("token").value = "";
+    refresh(() => api("login", undefined, token));
+  });
+  $("logout").addEventListener("click", () => {
+    refresh(() => api("logout"), "logout");
+  });
+  $("release").addEventListener("change", updateControls);
+  $("deploy").addEventListener("click", () => {
+    const version = Number($("release").value);
+    if (confirm(`向 gateway-01 下发 v${version}？`)) refresh(() => api("jobs", {version}));
+  });
+  $("stop").addEventListener("click", () => {
+    const id = activeJob.id;
+    if (confirm("停止继续提供固件？已下载完成的设备仍可启动新版本。")) {
+      refresh(() => api("stop", {id}));
+    }
+  });
+  refresh(undefined, "initial");
+</script>
+</body>
+</html>

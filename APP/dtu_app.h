@@ -1,7 +1,20 @@
 #ifndef DTU_APP_H
 #define DTU_APP_H
 
+#include <stdbool.h>
 #include "stm32f4xx_hal.h"
+
+#define DTU_REPORT_COUNT 4U
+
+typedef struct {
+    uint32_t sequence;
+    uint32_t sent_ms;
+    uint32_t pressure_pa;
+    int16_t temperature_deci_c;
+    uint16_t humidity_deci_pct;
+    bool has_modbus;
+    bool has_pressure;
+} dtu_report_t;
 
 typedef struct {
     uint32_t telemetry_started;
@@ -17,6 +30,7 @@ extern volatile dtu_app_stats_t dtu_app_stats;
 
 HAL_StatusTypeDef dtu_app_init(void);
 void dtu_app_poll(void);
+bool dtu_app_next_report(uint32_t after, dtu_report_t *report);
 void dtu_rtos_task(void *parameters);
 
 #endif

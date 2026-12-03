@@ -38,7 +38,52 @@
    pwsh -NoLogo -NoProfile -File ota/run_ab_migration.ps1 -Action Status
    ```
 
+## 网页管理
+
+网页 `/ota` 用于选择已登记固件、下发、查看已写入进度和最近 30 次升级。首次使用 OTA 管理令牌登录，当前浏览器记住登录 30 天。退出登录会撤销会话。手机 App 0.7.0 的 OTA 页每 5 秒读取 `/api/ota/device?history=1`，显示已确认版本、最近成功升级时间和云端已保存的全部 OTA 任务，按发起顺序从新到旧排列。旧版 App 继续读取 `/api/ota/device`。
+
+1. 安装 `server/gateway.py` 和 `server/ota_console.py` 到 `/opt/gateway-telemetry/`，将 `server/ota-redesign.html` 安装为同目录的 `ota.html`，并更新 `gateway.service`。在原有 `/etc/gateway-telemetry.env` 中配置独立的随机 `GATEWAY_OTA_ADMIN_TOKEN`，至少 32 个 ASCII 字符。更新服务单元后执行 `systemctl daemon-reload` 和 `systemctl restart gateway.service`。systemd 的状态目录保存 OTA SQLite 数据库。重启时如需保留内存里的遥测，可将历史和最新 RS485 快照保存为状态目录下的 `telemetry-handover.json`，键名为 `history` 和 `rs485`。服务启动时读入并移除交接文件。
+2. 在已有 HTTPS 反向代理中，将 `/ota` 和 `/api/ota/` 转发到 `127.0.0.1:8080`。Nginx 示例放在已有 HTTPS `server` 块中。
+
+   ```nginx
+   location = /ota {
+       proxy_pass http://127.0.0.1:8080;
+   }
+   location ^~ /api/ota/ {
+       client_max_body_size 1m;
+       proxy_pass http://127.0.0.1:8080;
+   }
+   ```
+
+3. 在构建电脑设置 `GATEWAY_OTA_UPLOAD_URL`，值为 HTTPS 地址加 `/api/ota/releases`，并设置相同的 `GATEWAY_OTA_ADMIN_TOKEN`。Windows 也可以将管理令牌作为 `SecureString` 用 `Export-Clixml` 保存，再通过 `GATEWAY_OTA_ADMIN_TOKEN_FILE` 指定文件。执行 `build_flash_boot.ps1 -DualSlot` 后，已签名的包会自动登记。已有包可用 `ota/register_release.ps1 -Archive <发布包路径>` 单独登记。
+4. 手动登记时，打开 `/ota`，点击「添加固件」，选择构建生成在 `MDK-ARM/build/ota-releases/` 的 `gateway-ota-v<版本>.zip`。上传只登记版本。选择版本并点击「下发 OTA」后，设备才会开始获取 A/B 包。任务完成要等设备上报已确认的目标版本，最终批次已由服务端发出时显示「等待设备确认」。设备在串口输出的具体错误原因仍由串口查看。
+5. 从已验收的旧版源码构建恢复包时，在 `build_flash_boot.ps1 -DualSlot` 的现有构建参数中指定新发布号 `-Version 20` 和来源 `-RestoredFrom 18`。构建脚本须包含该参数，旧版源码也须与设备当前配置兼容。上传后，网页在固件选择、任务状态和历史中标明「恢复自 v18」。来源标记用于运维追踪，设备继续校验镜像签名，并要求新发布号高于版本门槛。
+
+### 网页一键恢复
+
+在构建电脑上，把可恢复的版本分别归档到 `v18`、`v19` 等干净的 Git 工作树。每棵工作树保留对应版本的源码和支持 `-RestoredFrom` 的构建脚本，云端也应已登记该版本。沿用上面的上传地址和令牌配置，在构建电脑启动：
+
+```powershell
+pwsh -NoLogo -NoProfile -File ota/run_recovery_builder.ps1 -SourceRoot $sourceRoot -SigningKeyPath $signingKeyPath
+```
+
+保持该程序运行，网页的「恢复旧版本」会显示可用的来源。在下拉框选中版本并点击「恢复此版本」，本机用高于设备门槛、云端已登记版本和本地发布包的版本号编译并签名。签名密钥留在构建电脑。网页先显示构建状态，登记完成后自动进入 OTA 进度，最终以设备确认回报为准。
+
+### 归档版本
+
+新版网页源码为 `server/ota-redesign.html`，部署时保存为 `ota.html`。仓库内的 `server/ota.html` 保留旧版基线。
+
+| 内容 | 归档位置 |
+| --- | --- |
+| v18 恢复源码 | 标签 `firmware-v18-source`，提交 `cc2a209` |
+| v19 恢复源码 | 标签 `firmware-v19-source`，提交 `515ecef` |
+| v20、v21 恢复包 | `releases/gateway-ota-v20.zip`、`releases/gateway-ota-v21.zip`，分别恢复自 v18、v19 |
+
+在一份完整克隆中可用 `git worktree add --detach ../ota-sources/v18 firmware-v18-source` 和 `git worktree add --detach ../ota-sources/v19 firmware-v19-source` 重建来源目录，再将 `../ota-sources` 作为 `-SourceRoot`。现有 v20、v21 包仍受设备最低版本门槛约束，重新恢复时使用当时分配的新发布号。
+
 ## 实机验收
+
+随后网页发起的 v16–v19 升级均收到设备确认，归档时最后一次验收为 B 槽 v19。网页一键恢复的重建、签名和下发已通过隔离验证，设备端实机恢复尚未验收。
 
 2026 年 12 月 2 日在 STM32F407 和 4G DTU 上依次完成 **B v13 → A v14 → B v15**。
 

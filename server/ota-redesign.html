@@ -1,0 +1,978 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>网关 OTA 管理</title>
+  <style>
+    /* ── 设计变量 ─────────────────────────────────────────── */
+    :root {
+      --bg: #faf9f5;
+      --panel: #fffefa;
+      --device-panel: #edf0e7;
+      --device-line: #d5dbcc;
+      --deploy-panel: #c4e4ff;
+      --deploy-line: #78b8ef;
+      --history-panel: #ffe1b2;
+      --history-line: #e7a447;
+      --restore-ink: #78412f;
+      --restore-bg: #f5e7df;
+
+      --ink: #211f1b;
+      --ink-2: #49473e;
+      --muted: #625f55;
+      --faint: #7a7468;
+
+      --line: #e5dfd5;
+      --line-2: #f1eee8;
+      --line-strong: #ccc5b7;
+
+      --field: var(--panel);
+      --hover: #f9f6ef;
+
+      --accent: #a34e35;
+      --ornament-orange: #c77150;
+      --ornament-orange-paper: #f8e8de;
+      --ornament-blue: #5079d1;
+      --ornament-blue-paper: #e8effc;
+      --primary-hover: #413b33;
+
+      --ok: #17845c;
+      --warn: #8a5d0d;
+      --bad: #a8342f;
+      --bad-weak: #fbeceb;
+      --bad-line: #f0d4d2;
+      --bad-border: #e6c9c7;
+      --shadow: rgba(48, 40, 31, .04);
+      --clear: transparent;
+
+      --r: 14px;
+      --r-sm: 8px;
+
+      --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      --serif: Georgia, "Noto Serif CJK SC", "Songti SC", SimSun, serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    [hidden] { display: none !important; }
+
+    html { -webkit-text-size-adjust: 100%; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 13.5px/1.55 var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ── 布局 ─────────────────────────────────────────────── */
+    main {
+      position: relative;
+      width: min(1080px, 100% - 40px);
+      margin: 48px auto 64px;
+      display: grid;
+      grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
+      gap: 20px;
+    }
+
+    /* #console 不生成盒子，其子元素直接参与 main 的网格 */
+    #console { display: contents; }
+
+    h1 {
+      grid-column: 1 / -1;
+      margin: 0;
+      padding: 0 100px 16px 0;
+      border-bottom: 1px solid var(--line-strong);
+      font: 600 32px/1.25 var(--serif);
+      text-wrap: balance;
+    }
+
+    /* Decorative marks share the line weight of the panel dividers. */
+    h1::before {
+      content: "";
+      display: inline-block;
+      width: 23px;
+      height: 23px;
+      margin-inline-end: 12px;
+      vertical-align: 2px;
+      color: var(--ornament-orange);
+      background:
+        linear-gradient(currentColor 0 0) center / 1px 19px no-repeat,
+        linear-gradient(currentColor 0 0) center / 19px 1px no-repeat,
+        linear-gradient(45deg, var(--clear) 47%, currentColor 48% 52%, var(--clear) 53%) center / 13px 13px no-repeat,
+        linear-gradient(-45deg, var(--clear) 47%, currentColor 48% 52%, var(--clear) 53%) center / 13px 13px no-repeat,
+        var(--ornament-orange-paper);
+      border-radius: 5px;
+    }
+
+    #logout {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+    }
+
+    #console > section:nth-of-type(1) { grid-column: 1; }
+    #console > section:nth-of-type(2) {
+      grid-column: 2;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-content: start;
+    }
+    #console > section:nth-of-type(2) > :not(#job-state, .progress-value) { grid-column: 1 / -1; }
+    #console > section:nth-of-type(3) { grid-column: 1 / -1; }
+
+    /* ── 面板 ─────────────────────────────────────────────── */
+    section, .local-entry {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+      box-shadow: 0 1px 2px var(--shadow);
+      padding: 22px 24px 24px;
+      min-width: 0;
+    }
+
+    section[aria-labelledby="device-title"] { background: var(--device-panel); border-color: var(--device-line); }
+    section[aria-labelledby="deploy-title"] { background: var(--deploy-panel); border-color: var(--deploy-line); }
+    section[aria-labelledby="history-title"] { background: var(--history-panel); border-color: var(--history-line); }
+
+    h2 {
+      margin: 0 0 16px;
+      font: 600 20px/1.35 var(--serif);
+      color: var(--ink);
+    }
+
+    h2::before {
+      content: "";
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      margin-inline-end: 9px;
+      vertical-align: 1px;
+      border: 1px solid currentColor;
+      border-radius: 3px;
+    }
+
+    #device-title::before {
+      color: var(--ornament-orange);
+      background: linear-gradient(currentColor 0 0) center / 5px 5px no-repeat, var(--ornament-orange-paper);
+    }
+
+    #deploy-title::before {
+      color: var(--ornament-blue);
+      background: linear-gradient(currentColor 0 0) center / 8px 1px no-repeat,
+        linear-gradient(currentColor 0 0) center / 1px 8px no-repeat, var(--ornament-blue-paper);
+    }
+
+    #history-title::before {
+      color: var(--ornament-blue);
+      background: repeating-linear-gradient(to bottom, currentColor 0 1px, var(--clear) 1px 3px)
+        center / 6px 7px no-repeat, var(--ornament-blue-paper);
+    }
+
+    #history-title { position: relative; padding-inline-end: 60px; }
+    #history-title::after {
+      content: "";
+      position: absolute;
+      inset: 50% 0 auto auto;
+      width: 48px;
+      height: 6px;
+      transform: translateY(-50%);
+      background: repeating-linear-gradient(to right, var(--ornament-blue) 0 2px, var(--clear) 2px 6px);
+      mask-image: linear-gradient(to right, var(--clear), var(--ink));
+    }
+
+    /* ── 设备读数 ─────────────────────────────────────────── */
+    dl {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      margin: 0;
+    }
+
+    dl > div { min-width: 0; }
+
+    /* 第一项（已确认版本）作为主角，独占一行 */
+    dl > div:first-child {
+      grid-column: 1 / -1;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line-strong);
+    }
+
+    dt, th, label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+
+    dd {
+      margin: 6px 0 0;
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-2);
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: break-word;
+    }
+
+    #running {
+      margin-top: 4px;
+      font-size: 42px;
+      line-height: 1.15;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    /* ── 下发表单 ─────────────────────────────────────────── */
+    .deploy-heading {
+      display: flex;
+      align-items: start;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 0 0 16px;
+    }
+
+    .deploy-heading h2 { margin: 0; }
+
+    .upload-firmware:not(:disabled) {
+      color: var(--muted);
+      background: var(--panel);
+      border-color: var(--line);
+    }
+    #recover:not(:disabled) {
+      color: var(--restore-ink);
+      background: var(--restore-bg);
+      border-color: var(--restore-bg);
+    }
+    .upload-firmware:hover:not(:disabled), #recover:hover:not(:disabled) { border-color: var(--line-strong); }
+
+    .upload-status { margin: 0; font-size: 12px; color: var(--muted); }
+    .upload-status:not(:empty) { margin-top: 8px; }
+    .upload-status[data-state="bad"] { color: var(--bad); }
+
+    .actions {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 8px 10px;
+      align-items: center;
+    }
+
+    .actions label { grid-column: 1 / -1; }
+
+    #release { grid-column: 1; min-width: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+    #deploy { grid-column: 2; }
+
+    .recovery {
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid var(--deploy-line);
+    }
+    #recovery-source { min-width: 0; font-family: var(--mono); }
+    #recovery-status { grid-column: 1 / -1; margin-top: 0; }
+    #recovery-status:empty { display: none; }
+
+    #stop {
+      grid-column: 1 / -1;
+      justify-self: end;
+      min-height: 38px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+      background: var(--clear);
+      border-color: var(--clear);
+    }
+
+    #stop:hover:not(:disabled) {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    input, select, button {
+      min-height: 40px;
+      max-width: 100%;
+      padding: 8px 12px;
+      font: inherit;
+      color: inherit;
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      background: var(--field);
+      transition: border-color .14s ease, background-color .14s ease,
+                  transform .06s ease, color .14s ease;
+    }
+
+    select {
+      -webkit-appearance: none;
+      appearance: none;
+      padding-right: 34px;
+      background-image:
+        linear-gradient(45deg, var(--clear) 50%, var(--faint) 50%),
+        linear-gradient(135deg, var(--faint) 50%, var(--clear) 50%);
+      background-position: calc(100% - 17px) 17px, calc(100% - 12px) 17px;
+      background-size: 5px 5px, 5px 5px;
+      background-repeat: no-repeat;
+      cursor: pointer;
+    }
+
+    input:hover, select:hover, #logout:hover:not(:disabled) { border-color: var(--line-strong); }
+
+    input:focus-visible, select:focus-visible, button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    button { cursor: pointer; font-weight: 550; }
+
+    button.primary {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: var(--panel);
+    }
+
+    button.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+
+    button:active:not(:disabled) { transform: translateY(1px); }
+
+    /* 禁用态用中性底而不是把品牌绿整块透明化，保证文字仍可读 */
+    button:disabled, #stop:disabled, #logout:disabled {
+      cursor: default;
+      background: var(--line-2);
+      border-color: var(--line);
+      color: var(--muted);
+    }
+
+    #logout {
+      min-height: 38px;
+      padding: 6px 14px;
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--panel);
+    }
+
+    #logout:hover:not(:disabled) { color: var(--ink); }
+
+    /* ── 任务状态与进度 ───────────────────────────────────── */
+    #job-state, .progress-value {
+      margin: 18px 0 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-2);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .progress-value {
+      padding-left: 10px;
+      text-align: right;
+      font-family: var(--mono);
+      color: var(--accent);
+    }
+
+    #job-state:not(:empty)::before {
+      content: "";
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      margin-right: 8px;
+      border-radius: 999px;
+      background: var(--faint);
+      vertical-align: 1px;
+      transition: background-color .2s ease;
+    }
+
+    #job-state[data-state="ok"]::before { background: var(--ok); }
+    #job-state[data-state="bad"]::before { background: var(--bad); }
+
+    #job-state[data-state="warn"]::before {
+      background: var(--accent);
+      animation: pulse 1.8s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: .55; }
+    }
+
+    progress {
+      display: block;
+      width: 100%;
+      height: 8px;
+      margin: 10px 0 0;
+      border: none;
+      border-radius: 999px;
+      background: var(--line);
+      -webkit-appearance: none;
+      appearance: none;
+      overflow: hidden;
+    }
+
+    progress::-webkit-progress-bar { background: var(--line); border-radius: 999px; }
+    progress::-webkit-progress-value {
+      background: var(--accent);
+      border-radius: 999px;
+      transition: width .35s ease;
+    }
+    progress::-moz-progress-bar {
+      background: var(--accent);
+      border-radius: 999px;
+    }
+
+    /* 任务已结束（成功 / 失败 / 停止）时隐藏进度条：满格条会误读成"仍在进行" */
+    #console > section:nth-of-type(2):has(#job-state[data-state="ok"]) progress,
+    #console > section:nth-of-type(2):has(#job-state[data-state="bad"]) progress,
+    #console > section:nth-of-type(2):has(#job-state[data-state="idle"]) progress {
+      display: none;
+    }
+
+    #transfer {
+      margin: 10px 0 0;
+      font: 12px/1.5 var(--mono);
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ── 历史表格 ─────────────────────────────────────────── */
+    .table-scroll { overflow-x: auto; }
+
+    /* 空历史：收起表头，只留一句说明，避免"加载到一半"的半截表格 */
+    .table-scroll:has(#history:empty) thead { display: none; }
+    .table-scroll:has(#history:empty)::after {
+      content: "暂无升级记录";
+      display: block;
+      padding: 12px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0 8px;
+      font-size: 13px;
+      text-align: left;
+      white-space: nowrap;
+      table-layout: fixed;
+    }
+
+    /* 版本 / 槽位 / 两个时间列用固定像素宽，状态列吃剩余并允许折行 */
+    th:nth-child(1), td:nth-child(1) { width: 88px; }
+    th:nth-child(2), td:nth-child(2) { width: 88px; }
+    th:nth-child(4), td:nth-child(4) { width: 136px; }
+    th:nth-child(5), td:nth-child(5) { width: 136px; }
+
+    th {
+      padding: 0 10px 1px;
+    }
+
+    td {
+      padding: 12px 10px;
+      border-block: 1px solid var(--record-border);
+      background: var(--record-fill);
+      color: var(--ink-2);
+      font-variant-numeric: tabular-nums;
+    }
+
+    #history tr:nth-child(4n + 1) { --record-fill: #96d2ff; --record-border: #3489d8; }
+    #history tr:nth-child(4n + 2) { --record-fill: #86eac0; --record-border: #269a70; }
+    #history tr:nth-child(4n + 3) { --record-fill: #ffc76e; --record-border: #bb700b; }
+    #history tr:nth-child(4n) { --record-fill: #ffaddd; --record-border: #ca5b9e; }
+
+    #history td:first-child {
+      border-inline-start: 1px solid var(--record-border);
+      border-radius: 12px 0 0 12px;
+    }
+
+    #history td:last-child {
+      border-inline-end: 1px solid var(--record-border);
+      border-radius: 0 12px 12px 0;
+    }
+
+    td:not(:nth-child(3)) { font-family: var(--mono); }
+    td:first-child { white-space: normal; overflow-wrap: anywhere; }
+    .restore-origin {
+      display: block;
+      width: fit-content;
+      margin-top: 4px;
+      padding: 2px 5px;
+      border-radius: 4px;
+      background: var(--restore-bg);
+      color: var(--restore-ink);
+      font: 600 11px/1.45 var(--sans);
+    }
+    th:nth-child(n+4), td:nth-child(n+4) { text-align: right; }
+    td:nth-child(n+4) { font-size: 12px; white-space: normal; }
+
+    /* 状态颜色只用于圆点。 */
+    #history td:nth-child(3) { font-weight: 550; color: var(--ink-2); white-space: normal; }
+
+    #history td:nth-child(3)::before {
+      content: "";
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      margin-right: 8px;
+      border-radius: 999px;
+      background: var(--faint);
+      vertical-align: 1px;
+    }
+
+    /* 状态语义已由文案表达，颜色只落在圆点上，避免整句染色把表格吵成一片 */
+    #history td[data-state="ok"]::before   { background: var(--ok); }
+    #history td[data-state="warn"]::before { background: var(--accent); }
+    #history td[data-state="bad"]::before  { background: var(--bad); }
+
+    /* ── 登录与错误 ───────────────────────────────────────── */
+    #login {
+      grid-column: 1;
+      justify-self: start;
+      width: min(420px, 100%);
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 8px 10px;
+      align-items: center;
+      padding: 20px 22px 22px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+      box-shadow: 0 1px 2px var(--shadow);
+    }
+
+    #login label { grid-column: 1 / -1; }
+
+    #token { grid-column: 1; min-width: 0; }
+
+    #login button { grid-column: 2; }
+
+    #error {
+      grid-column: 1 / -1;
+      margin: 0;
+      font-size: 13px;
+      color: var(--bad);
+    }
+
+    #error:empty { display: none; }
+
+    /* 登录框在场时：错误提示与卡片同轨同宽、零缝隙，读作"这张表单的结论" */
+    #login:not([hidden]) + #error:not(:empty) {
+      grid-column: 1;
+      justify-self: start;
+      width: min(420px, 100%);
+      margin-top: -20px;
+      border-radius: 0 0 var(--r) var(--r);
+      border-left-width: 1px;
+    }
+
+    #login:not([hidden]):has(+ #error:not(:empty)) {
+      border-bottom-left-radius: 0;
+      border-bottom-right-radius: 0;
+      border-bottom-color: var(--clear);
+    }
+
+    #login:not([hidden]):has(+ #error:not(:empty)) #token {
+      border-color: var(--bad-border);
+    }
+
+    #error:not(:empty) {
+      padding: 11px 14px;
+      background: var(--bad-weak);
+      border: 1px solid var(--bad-line);
+      border-left: 3px solid var(--bad);
+      border-radius: var(--r-sm);
+    }
+
+    #error:has(+ #console:not([hidden])) { grid-column: 2; }
+
+    /* 中等宽度：卡片变窄，三个读数改两列，避免时间戳折行 */
+    @media (max-width: 1040px) {
+      dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      dl > div:nth-child(4) { grid-column: 1 / -1; }
+    }
+
+    /* ── 窄屏 ─────────────────────────────────────────────── */
+    @media (max-width: 820px) {
+      main {
+        grid-template-columns: minmax(0, 1fr);
+        margin: 28px auto 48px;
+      }
+      #console > section:nth-of-type(1),
+      #console > section:nth-of-type(2),
+      #console > section:nth-of-type(3) { grid-column: 1 / -1; }
+      #error:has(+ #console:not([hidden])) { grid-column: 1 / -1; }
+    }
+
+    /* ── 手机宽度：读数两列、表格去掉发起时间列，避免折行与横向溢出 ── */
+    @media (max-width: 620px) {
+      h1 { font-size: 26px; }
+      h1::before { margin-inline-end: 8px; vertical-align: 0; }
+      section { padding: 18px; }
+      table { table-layout: auto; }
+      th:nth-child(1), td:nth-child(1),
+      th:nth-child(2), td:nth-child(2),
+      th:nth-child(5), td:nth-child(5) { width: auto; }
+      th:nth-child(4), td:nth-child(4) { display: none; }
+      th, td { padding-inline: 6px; }
+      td:nth-child(5) { white-space: normal; overflow-wrap: anywhere; }
+    }
+
+    main.local-preview,
+    main:has(> #login:not([hidden])) {
+      width: min(420px, 100% - 40px);
+      min-height: 100vh;
+      min-height: 100dvh;
+      margin: 0 auto;
+      padding-block: 20px;
+      grid-template-columns: minmax(0, 1fr);
+      align-content: center;
+    }
+
+    main.local-preview > h1,
+    main:has(> #login:not([hidden])) > h1 {
+      padding-inline: 0;
+      border-bottom: 0;
+      text-align: center;
+    }
+
+    .local-preview > :is(#login, #error) { display: none; }
+    .local-entry { margin: 0; text-align: center; }
+    .local-entry a { color: var(--accent); }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>网关 OTA 管理</h1>
+  <p class="local-entry" hidden>请打开<a href="https://47.112.31.41/ota">线上 OTA 管理页</a>登录。</p>
+  <form id="login" hidden>
+    <label for="token">管理令牌</label>
+    <input id="token" type="password" autocomplete="off" required>
+    <button class="primary">登录</button>
+  </form>
+  <p id="error" role="alert"></p>
+  <div id="console" hidden>
+    <button id="logout" type="button">退出登录</button>
+    <section aria-labelledby="device-title">
+      <h2 id="device-title">设备 gateway-01</h2>
+      <dl>
+        <div><dt>已确认版本</dt><dd id="running">—</dd></div>
+        <div><dt>当前槽位</dt><dd id="slot">—</dd></div>
+        <div><dt>最低允许版本</dt><dd id="floor">—</dd></div>
+        <div><dt>最近设备确认回报</dt><dd id="seen">—</dd></div>
+      </dl>
+    </section>
+    <section aria-labelledby="deploy-title">
+      <div class="deploy-heading">
+        <h2 id="deploy-title">固件下发</h2>
+        <button class="upload-firmware" type="button">添加固件</button>
+        <input class="firmware-file" type="file" accept=".zip" aria-label="固件发布包" hidden>
+      </div>
+      <div class="actions">
+        <label for="release">版本</label>
+        <select id="release"></select>
+        <button id="deploy" class="primary" disabled>下发 OTA</button>
+        <button id="stop" hidden>停止提供固件</button>
+      </div>
+      <p class="upload-status" role="status"></p>
+      <div class="actions recovery">
+        <label for="recovery-source">恢复旧版本</label>
+        <select id="recovery-source" disabled></select>
+        <button id="recover" type="button" disabled>恢复此版本</button>
+        <p id="recovery-status" class="upload-status" role="status"></p>
+      </div>
+      <p id="job-state" role="status"></p>
+      <progress id="progress" aria-label="设备已写入进度" max="100" value="0" hidden></progress>
+      <p id="transfer"></p>
+    </section>
+    <section aria-labelledby="history-title">
+      <h2 id="history-title">升级历史</h2>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>版本</th><th>槽位</th><th>状态</th><th>发起时间</th><th>最后更新</th></tr></thead>
+          <tbody id="history"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const labels = {
+    waiting: "等待设备下载", downloading: "下载中", confirming: "等待设备确认",
+    succeeded: "升级成功", failed: "目标版本未确认，设备仍运行旧版本",
+    blocked: "设备拒绝该版本", stopped: "已停止提供固件"
+  };
+  const errors = {
+    UPGRADE_IN_PROGRESS: "已有升级任务在运行",
+    VERSION_NOT_ABOVE_FLOOR: "目标版本须高于设备最低允许版本",
+    RECOVERY_IN_PROGRESS: "已有恢复包正在构建",
+    RECOVERY_SOURCE_UNAVAILABLE: "构建电脑离线或未归档该版本源码",
+    RECOVERY_TIMEOUT: "恢复包构建超时",
+    RECOVERY_BUILD_FAILED: "恢复包构建或登记失败，请查看构建电脑日志",
+    VERSION_EXHAUSTED: "已达到固件版本号上限"
+  };
+  let activeJob = null, recoveryBusy = false, busy = false, timer, versionList, recoveryList;
+
+  function time(value) {
+    return value ? new Date(value).toLocaleString() : "—";
+  }
+
+  function releaseLabel(release) {
+    return `v${release.version}${release.restored_from ? `（恢复自 v${release.restored_from}）` : ""}`;
+  }
+
+  async function api(path, data, token) {
+    const options = {headers: {}};
+    if (token) options.headers.Authorization = `Bearer ${token}`;
+    if (data !== undefined || path === "login" || path === "logout") {
+      options.method = "POST";
+    }
+    if (data !== undefined) {
+      options.headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(data);
+    }
+    const response = await fetch(`/api/ota/${path}`, options);
+    const result = await response.json();
+    if (!response.ok) {
+      const message = response.status === 401
+        ? (path === "login" ? "管理令牌无效" : "登录已过期，请重新登录")
+        : errors[result.code] ?? `请求失败 (${response.status})`;
+      throw Object.assign(new Error(message), {status: response.status});
+    }
+    return result.data;
+  }
+
+  function render({device, releases, jobs, recovery, recovery_versions = []}) {
+    const job = jobs[0];
+    activeJob = job && ["waiting", "downloading", "confirming"].includes(job.status) ? job : null;
+    $("running").textContent = device ? `v${device.version}` : "等待设备回报";
+    $("slot").textContent = device?.slot ?? "—";
+    $("floor").textContent = device ? `v${device.floor}` : "—";
+    $("seen").textContent = time(device?.seen_at);
+    const versions = JSON.stringify([device?.floor, releases]);
+    if (versions !== versionList) {
+      versionList = versions;
+      const select = $("release");
+      const selected = select.value;
+      select.replaceChildren(new Option(releases.length ? "选择固件" : "暂无固件", ""));
+      for (const release of releases) {
+        const old = device && release.version <= device.floor;
+        const option = new Option(`${releaseLabel(release)}${old ? " · 不可下发" : ""}`, release.version);
+        option.disabled = !!old;
+        select.append(option);
+      }
+      if ([...select.options].some((option) => option.value === selected && !option.disabled)) select.value = selected;
+    }
+    recoveryBusy = recovery?.status === "queued" || recovery?.status === "building";
+    const sources = releases.filter(({version}) => recovery_versions.includes(version)
+      || (recoveryBusy && version === recovery.source));
+    const signature = sources.map(({version}) => version).join(",");
+    if (signature !== recoveryList) {
+      recoveryList = signature;
+      const select = $("recovery-source");
+      const selected = select.value;
+      select.replaceChildren(new Option(sources.length ? "选择旧版本" : "无可构建版本", ""),
+        ...sources.map(({version}) => new Option(`v${version}`, version)));
+      if (sources.some(({version}) => String(version) === selected)) select.value = selected;
+    }
+    const recoveryState = $("recovery-status");
+    const target = recovery?.version && `v${recovery.version}（恢复自 v${recovery.source}）`;
+    const message = recovery?.status === "queued" ? "等待构建电脑接单"
+      : recovery?.status === "building" ? `正在构建并签名 ${target}`
+      : recovery?.status === "failed" ? errors[recovery.error]
+      : recovery?.status === "dispatched" && job?.version !== recovery.version ? `${target} 已发起 OTA`
+      : !sources.length ? "等待构建电脑上线" : "";
+    if (recoveryState.textContent !== message) recoveryState.textContent = message;
+    recoveryState.dataset.state = recovery?.status === "failed" ? "bad" : "";
+    updateControls();
+    const stale = activeJob && activeJob.status !== "waiting" &&
+      Date.now() - Date.parse(activeJob.updated_at) > 90000;
+    $("job-state").textContent = job
+      ? `${releaseLabel(job)} · ${labels[job.status]}${stale ? " · 暂无新回报" : ""}` : "暂无升级任务";
+    $("progress").hidden = !job?.size;
+    $("progress").value = job?.size ? 100 * job.written / job.size : 0;
+    $("transfer").textContent = job?.size
+      ? `已回报写入 ${job.written.toLocaleString()} / ${job.size.toLocaleString()} 字节 · ${time(job.updated_at)}`
+      : job ? `最后更新 ${time(job.updated_at)}` : "";
+    const rows = jobs.map((entry) => {
+      const row = document.createElement("tr");
+      const version = row.insertCell();
+      version.textContent = `v${entry.version}`;
+      if (entry.restored_from) {
+        const origin = document.createElement("small");
+        origin.className = "restore-origin";
+        origin.textContent = `恢复自 v${entry.restored_from}`;
+        version.append(origin);
+      }
+      for (const value of [entry.slot ?? "—", labels[entry.status],
+        time(entry.created_at), time(entry.updated_at)]) {
+        row.insertCell().textContent = value;
+      }
+      return row;
+    });
+    $("history").replaceChildren(...rows);
+  }
+
+  function updateControls() {
+    $("deploy").disabled = busy || recoveryBusy || !!activeJob || !$("release").value;
+    $("recovery-source").disabled = recoveryBusy || !recoveryList;
+    $("recover").disabled = busy || recoveryBusy || !!activeJob || !$("recovery-source").value;
+    $("stop").hidden = !activeJob;
+    $("stop").disabled = busy;
+  }
+
+  function setLoggedIn(loggedIn) {
+    $("login").hidden = loggedIn;
+    $("console").hidden = !loggedIn;
+  }
+
+  async function refresh(action, mode) {
+    clearTimeout(timer);
+    if (busy) return;
+    busy = true;
+    $("logout").disabled = true;
+    updateControls();
+    try {
+      if (action) await action();
+      if (mode !== "logout") render(await api("console"));
+      setLoggedIn(mode !== "logout");
+      $("error").textContent = "";
+    } catch (error) {
+      if (error.status === 401 || mode === "initial") setLoggedIn(false);
+      $("error").textContent = mode === "initial" && error.status === 401 ? "" : error.message;
+    } finally {
+      busy = false;
+      $("logout").disabled = false;
+      updateControls();
+      if (!$("console").hidden) timer = setTimeout(refresh, 1500);
+    }
+  }
+
+  $("login").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const token = $("token").value.trim();
+    $("token").value = "";
+    refresh(() => api("login", undefined, token));
+  });
+  $("logout").addEventListener("click", () => {
+    refresh(() => api("logout"), "logout");
+  });
+  $("release").addEventListener("change", updateControls);
+  $("recovery-source").addEventListener("change", updateControls);
+  $("recover").addEventListener("click", () => {
+    const version = Number($("recovery-source").value);
+    if (confirm(`构建 v${version} 的恢复包，并向 gateway-01 下发？`)) {
+      refresh(() => api("recovery", {version}));
+    }
+  });
+  $("deploy").addEventListener("click", () => {
+    const version = Number($("release").value);
+    const label = $("release").selectedOptions[0].text;
+    if (confirm(`向 gateway-01 下发 ${label}？`)) refresh(() => api("jobs", {version}));
+  });
+  $("stop").addEventListener("click", () => {
+    const id = activeJob.id;
+    if (confirm("停止继续提供固件？已下载完成的设备仍可启动新版本。")) {
+      refresh(() => api("stop", {id}));
+    }
+  });
+  refresh(undefined, "initial");
+</script>
+<!-- 删除本块不影响功能。只标记视觉状态并显示进度百分比。 -->
+<script>
+  (() => {
+    const states = {
+      "升级成功": "ok",
+      "目标版本未确认，设备仍运行旧版本": "bad",
+      "设备拒绝该版本": "bad",
+      "等待设备下载": "warn",
+      "等待设备确认": "warn",
+      "下载中": "warn",
+      "已停止提供固件": "idle"
+    };
+    const state = document.getElementById("job-state");
+    const progress = document.getElementById("progress");
+    const history = document.getElementById("history");
+    const percent = document.createElement("span");
+    percent.className = "progress-value";
+    percent.setAttribute("aria-hidden", "true");
+    state.after(percent);
+
+    const paint = () => {
+      for (const row of history.rows) {
+        const cell = row.cells[2];
+        cell.dataset.state = states[cell.textContent] || "idle";
+      }
+      const next = states[state.textContent.split(" · ")[1]] || "idle";
+      state.dataset.state = next;
+      percent.hidden = next !== "warn" || progress.hidden;
+      if (!percent.hidden) percent.textContent = `${Math.round(progress.value)}%`;
+    };
+    const observer = new MutationObserver(paint);
+    observer.observe(state, {childList: true});
+    observer.observe(history, {childList: true});
+    observer.observe(progress, {attributes: true, attributeFilter: ["value", "hidden"]});
+    paint();
+  })();
+</script>
+<script>
+  (() => {
+    if (location.protocol === "file:") {
+      document.querySelector("main").classList.add("local-preview");
+      document.querySelector(".local-entry").hidden = false;
+      return;
+    }
+
+    const button = document.querySelector(".upload-firmware");
+    const picker = document.querySelector(".firmware-file");
+    const status = document.querySelector(".upload-status");
+    const show = (text, state) => {
+      status.textContent = text;
+      status.dataset.state = state;
+    };
+
+    button.addEventListener("click", () => picker.click());
+    picker.addEventListener("change", async () => {
+      const file = picker.files[0];
+      picker.value = "";
+      if (!file) return;
+      if (!/\.zip$/i.test(file.name) || !file.size || file.size > 1024 * 1024) {
+        show("请选择不超过 1 MiB 的固件发布 ZIP。", "bad");
+        return;
+      }
+      button.disabled = true;
+      show("正在上传固件…", "pending");
+      try {
+        const response = await fetch("/api/ota/releases", {
+          method: "POST",
+          headers: {"Content-Type": "application/zip"},
+          body: file
+        });
+        if (response.status === 401) {
+          await refresh();
+          throw new Error("登录已过期，请重新登录后再上传。");
+        }
+        if (response.status === 400) throw new Error("固件发布包无效，请选择构建生成的 A/B ZIP。");
+        if (response.status === 409) throw new Error("同一版本已登记为其他固件，请提高版本号后重新构建。");
+        if (!response.ok) throw new Error(`上传失败 (${response.status})`);
+        const {data} = await response.json();
+        show(`${releaseLabel(data)} 已入库。`, "ok");
+        await refresh();
+      } catch (error) {
+        show(error instanceof TypeError ? "无法连接服务器，请重试。" : error.message, "bad");
+      } finally {
+        button.disabled = false;
+      }
+    });
+  })();
+</script>
+</body>
+</html>

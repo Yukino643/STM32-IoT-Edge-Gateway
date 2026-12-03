@@ -3,13 +3,15 @@ from base64 import b64encode
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from hashlib import sha512
-from hmac import compare_digest
+from hmac import compare_digest, digest
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 import math
 import os
 from pathlib import Path
+from secrets import token_urlsafe
 import signal
 from struct import unpack_from
 from threading import Lock, Thread
@@ -17,8 +19,12 @@ from urllib.parse import parse_qs, urlsplit
 from zipfile import BadZipFile, ZipFile
 from zlib import crc32
 
+from ota_console import OtaConflict, OtaConsole
+
 
 MAX_FRAME_BYTES = 512
+OTA_SESSION_COOKIE = "__Host-gateway-ota"
+OTA_SESSION_AGE = 30 * 24 * 60 * 60
 MAX_CONNECTIONS = 16
 HISTORY_LIMIT = 30
 METRIC_RANGES = (
@@ -43,10 +49,13 @@ OTA_SLOT_B_BASE = 0x08080000
 
 
 class Samples:
-    def __init__(self):
-        self._history = deque(maxlen=HISTORY_LIMIT)
+    def __init__(self, history=(), rs485=None):
+        self._history = deque(history, maxlen=HISTORY_LIMIT)
         self._values = {False: {}, True: {}}
-        self._rs485 = None
+        for sample in self._history:
+            self._values[sample["test"]].update(
+                (key, sample[key]) for key, _, _ in METRIC_RANGES if key in sample)
+        self._rs485 = rs485
         self._lock = Lock()
 
     def append(self, sample):
@@ -303,6 +312,15 @@ class GatewayApi(BaseHTTPRequestHandler):
         samples = self.server.samples
         if url.path == "/health":
             self._send(200, {"ok": True})
+        elif url.path == "/ota" and self.server.ota:
+            self._send_body(200, Path(__file__).with_name("ota.html").read_bytes(), "text/html; charset=utf-8")
+        elif url.path == "/api/ota/device":
+            include_history = parse_qs(url.query).get("history") == ["1"]
+            status = self.server.ota.snapshot(include_history=include_history) if self.server.ota else None
+            self._send(200, {"ok": True, "data": status})
+        elif url.path == "/api/ota/console":
+            if self.authorize_ota():
+                self._send(200, {"ok": True, "data": self.server.ota.snapshot(admin=True)})
         elif url.path == "/api/sensor/latest":
             query = parse_qs(url.query)
             if query.get("source") == ["rs485"]:
@@ -330,12 +348,110 @@ class GatewayApi(BaseHTTPRequestHandler):
         else:
             self._send(404, {"ok": False, "code": "NOT_FOUND"})
 
-    def _send(self, status, data=None):
+    def ota_session_key(self, value):
+        return digest(self.server.ota_auth, b"ota-session:" + value.encode("utf-8"), "sha256")
+
+    def ota_session(self):
+        try:
+            cookie = SimpleCookie(self.headers.get("Cookie", "")).get(OTA_SESSION_COOKIE)
+        except CookieError:
+            return None
+        if cookie and len(cookie.value) == 43:
+            return self.ota_session_key(cookie.value)
+        return None
+
+    def authorize_ota(self, bearer_only=False):
+        ota = self.server.ota
+        if not ota:
+            self._send(404, {"ok": False, "code": "NOT_FOUND"})
+            return False
+        auth = self.headers.get("Authorization", "").encode("utf-8")
+        if auth and compare_digest(auth, self.server.ota_auth):
+            return True
+        if not auth and not bearer_only:
+            session = self.ota_session()
+            if session and ota.has_session(session):
+                return self.command == "GET" or self.require_same_origin()
+        self._send(401, {"ok": False, "code": "UNAUTHORIZED"})
+        return False
+
+    def require_same_origin(self):
+        if self.headers.get("Sec-Fetch-Site") == "same-origin":
+            return True
+        self._send(403, {"ok": False, "code": "FORBIDDEN"})
+        return False
+
+    def update_ota_session(self, login):
+        if not self.server.ota:
+            self._send(404, {"ok": False, "code": "NOT_FOUND"})
+            return
+        if not self.require_same_origin() or (login and not self.authorize_ota(bearer_only=True)):
+            return
+        value = token_urlsafe(32) if login else ""
+        key = self.ota_session_key(value) if login else None
+        age = OTA_SESSION_AGE if login else 0
+        self.server.ota.replace_session(self.ota_session(), key, age)
+        cookie = f"{OTA_SESSION_COOKIE}={value}; Path=/; Max-Age={age}; Secure; HttpOnly; SameSite=Strict"
+        self._send(200, {"ok": True}, cookie=cookie)
+
+    def do_POST(self):
+        url = urlsplit(self.path)
+        path = url.path
+        if path in ("/api/ota/login", "/api/ota/logout"):
+            self.update_ota_session(path == "/api/ota/login")
+            return
+        if path not in ("/api/ota/releases", "/api/ota/jobs", "/api/ota/stop",
+                        "/api/ota/recovery", "/api/ota/recovery-claim", "/api/ota/recovery-result"):
+            self._send(404, {"ok": False, "code": "NOT_FOUND"})
+            return
+        if not self.authorize_ota(bearer_only=path in ("/api/ota/recovery-claim", "/api/ota/recovery-result")):
+            return
+        recovery_result = path == "/api/ota/recovery-result"
+        upload = path == "/api/ota/releases" or recovery_result
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not (0 if recovery_result else 1) <= size <= (1024 * 1024 if upload else 2048):
+                raise ValueError("INVALID_BODY_SIZE")
+            body = self.rfile.read(size)
+            if len(body) != size:
+                raise ValueError("INCOMPLETE_BODY")
+            if recovery_result:
+                result = self.server.ota.finish_recovery(int(parse_qs(url.query)["id"][0]), body or None)
+            elif upload:
+                result = self.server.ota.register(body)
+            else:
+                data = json.loads(body)
+                if not isinstance(data, dict):
+                    raise ValueError("INVALID_REQUEST")
+                if path == "/api/ota/stop":
+                    self.server.ota.stop(data.get("id"))
+                    result = None
+                elif path == "/api/ota/recovery":
+                    result = self.server.ota.request_recovery(data.get("version"))
+                elif path == "/api/ota/recovery-claim":
+                    result = self.server.ota.claim_recovery(data.get("versions"), data.get("local_max"))
+                else:
+                    result = self.server.ota.start(data.get("version"))
+        except OtaConflict as error:
+            self._send(409, {"ok": False, "code": str(error)})
+        except (ValueError, KeyError, BadZipFile, OSError, RuntimeError):
+            self._send(400, {"ok": False, "code": "INVALID_PACKAGE" if upload else "INVALID_REQUEST"})
+        else:
+            self._send(200, {"ok": True, "data": result})
+
+    def _send(self, status, data=None, cookie=None):
         body = json_bytes(data) if data is not None else b""
+        self._send_body(status, body, "application/json", cookie)
+
+    def _send_body(self, status, body, content_type, cookie=None):
         self.send_response(status)
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         if status != 204:
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -345,7 +461,7 @@ class GatewayApi(BaseHTTPRequestHandler):
         pass
 
 
-def make_receiver(samples, token, image=None, remote_b=None, ab_release=None):
+def make_receiver(samples, token, image=None, remote_b=None, ab_release=None, ota=None):
     active = 0
     last_ota_state = None
 
@@ -369,7 +485,8 @@ def make_receiver(samples, token, image=None, remote_b=None, ab_release=None):
                         await asyncio.wait_for(writer.drain(), timeout=5)
                         continue
                     if "ab" in data:
-                        reply = ota_ab_reply(data, ab_release.current() if ab_release else {})
+                        reply = (ota.reply(data, ota_ab_reply) if ota else
+                                 ota_ab_reply(data, ab_release.current() if ab_release else {}))
                         if "run" in data:
                             state = (data["ab"], data["run"], data["v"])
                             if state != last_ota_state:
@@ -386,6 +503,8 @@ def make_receiver(samples, token, image=None, remote_b=None, ab_release=None):
                             await asyncio.sleep(OTA_AB_BURST_GAP)
                             writer.write(reply[OTA_AB_BURST_BYTES:])
                             await asyncio.wait_for(writer.drain(), timeout=5)
+                        if ota:
+                            ota.batch_sent(data, reply, OTA_AB_BLOCK_BYTES if "n" in data else OTA_BLOCK_BYTES)
                         continue
                     if data.keys() & {"ota_download", "ota_offset", "ota_crc", "ota_slot"}:
                         writer.write(ota_download_reply(data, image, remote_b))
@@ -429,18 +548,31 @@ def load_offer(name, token, base):
     return None
 
 
-async def serve(token, dtu_host, dtu_port, api_port):
-    samples = Samples()
+async def serve(token, dtu_host, dtu_port, api_port, ota_admin="", state_dir=None):
+    handover = Path(state_dir) / "telemetry-handover.json" if state_dir else None
+    snapshot = json.loads(handover.read_text(encoding="utf-8")) if handover and handover.is_file() else None
+    samples = Samples(**snapshot) if snapshot is not None else Samples()
     image = load_offer(OTA_DOWNLOAD_FILE, token, OTA_SLOT_A_BASE)
     remote_b = load_offer(OTA_REMOTE_B_FILE, token, OTA_SLOT_B_BASE)
-    ab_release = AbRelease(Path(__file__).with_name(OTA_AB_RELEASE_FILE), token)
-    ab_release.current()
-    receive = make_receiver(samples, token, image, remote_b, ab_release)
+    ota = None
+    ab_release = None
+    if ota_admin:
+        if not state_dir or not ota_admin.isascii() or len(ota_admin) < 32 or ota_admin.encode() == token:
+            raise ValueError("Configure a separate 32+ character OTA admin token and a state directory")
+        ota = OtaConsole(Path(state_dir) / "ota.sqlite3", lambda source: load_ab_release(source, token))
+    else:
+        ab_release = AbRelease(Path(__file__).with_name(OTA_AB_RELEASE_FILE), token)
+        ab_release.current()
+    receive = make_receiver(samples, token, image, remote_b, ab_release, ota)
     async with await asyncio.start_server(
         receive, dtu_host, dtu_port, limit=MAX_FRAME_BYTES
     ) as receiver:
         with ThreadingHTTPServer(("127.0.0.1", api_port), GatewayApi) as api:
             api.samples = samples
+            api.ota = ota
+            api.ota_auth = f"Bearer {ota_admin}".encode("ascii") if ota else None
+            if snapshot is not None:
+                handover.unlink()
             worker = Thread(target=api.serve_forever, daemon=True)
             worker.start()
             logging.info(
@@ -466,6 +598,8 @@ if __name__ == "__main__":
                 os.environ.get("GATEWAY_DTU_HOST", "127.0.0.1"),
                 int(os.environ.get("GATEWAY_DTU_PORT", "9000")),
                 int(os.environ.get("GATEWAY_API_PORT", "8080")),
+                os.environ.get("GATEWAY_OTA_ADMIN_TOKEN", ""),
+                os.environ.get("STATE_DIRECTORY"),
             )
         )
     except KeyboardInterrupt:

@@ -37,6 +37,18 @@ class GatewayIntegrationTest(unittest.TestCase):
         live = samples.append({"test": False, "cached": False, "temperature": 27.83})
         self.assertNotIn("pressure_hpa", live)
 
+    def test_restart_handover_preserves_times_and_cached_metrics(self):
+        original = Samples()
+        original.append({"test": False, "cached": False, "pressure_hpa": 1007.6})
+        original.append({"test": True, "cached": False, "humidity": 80})
+        original.append({"test": False, "rs485": {"station": 1, "status": "timeout"}})
+        restored = Samples(original.last(30), original.latest_rs485())
+        self.assertEqual(restored.last(30), original.last(30))
+        self.assertEqual(restored.latest_rs485(), original.latest_rs485())
+        live = restored.append({"test": False, "cached": False, "temperature": 27.83})
+        self.assertEqual(live["pressure_hpa"], 1007.6)
+        self.assertNotIn("humidity", live)
+
     def test_tcp_sample_is_returned_by_app_api(self):
         with socket.socket() as api_reservation, socket.socket() as dtu_reservation:
             api_reservation.bind(("127.0.0.1", 0))

@@ -1,5 +1,6 @@
 /APP/dtu_telemetry_local.h
 /backups/
+/server/__pycache__/
 /MDK-ARM/F407ZGT6_example/
 /MDK-ARM/build/
 /MDK-ARM/ota-build-*.uvprojx
@@ -14,3 +15,9 @@
 *.map
 *.elf
 *.log
+/mobile/.dart_tool/
+/mobile/.flutter-plugins-dependencies
+/mobile/build/
+/mobile/android/.gradle/
+/mobile/android/local.properties
+/mobile/android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java

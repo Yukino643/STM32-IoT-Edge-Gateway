@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 DynamicUser=yes
+StateDirectory=gateway-telemetry
 Environment=GATEWAY_DTU_HOST=0.0.0.0
 EnvironmentFile=/etc/gateway-telemetry.env
 ExecStart=/usr/bin/python3 /opt/gateway-telemetry/gateway.py
