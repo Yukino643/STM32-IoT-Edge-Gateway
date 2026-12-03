@@ -11,6 +11,7 @@ param(
     [switch]$RemoteTrial,
     [switch]$DualSlot,
     [uint32]$Version,
+    [uint32]$RestoredFrom,
     [string]$SigningKeyPath,
     [switch]$SoftI2cProbe,
     [switch]$SoftI2cOta,
@@ -28,6 +29,9 @@ $selectedVariants = @($TransportProbe, $FlashProbe, $BootSlotBTest, $DownloadPro
     $SignatureProbe, $TrialProbe, $RemoteTrial, $SoftI2cProbe, $SoftI2cOta) |
     Where-Object { $_ }
 if (@($selectedVariants).Count -gt 1) { throw 'Select a single test variant.' }
+if ($PSBoundParameters.ContainsKey('RestoredFrom') -and (!$DualSlot -or !$RestoredFrom -or $RestoredFrom -ge $Version)) {
+    throw '-RestoredFrom requires -DualSlot and a positive source version below -Version.'
+}
 $variant = if ($DualSlot) { "ota-dual-v$Version" }
     elseif ($RemoteTrial) { 'ota-remote-trial' }
     elseif ($SoftI2cOta) { 'bmp280-soft-i2c-ota' }
@@ -284,9 +288,23 @@ if ($DualSlot) {
         }
         Build-Boot (Join-Path $buildRoot 'boot') 'gateway-boot-ab'
         $packages = @('A', 'B') | ForEach-Object { Join-Path $buildRoot "gateway-ota-$_.pkg" }
+        if ($RestoredFrom) {
+            $releaseInfo = Join-Path $buildRoot 'release.json'
+            $metadata = @{ restored_from = $RestoredFrom } | ConvertTo-Json -Compress
+            [IO.File]::WriteAllText($releaseInfo, "$metadata`n", $encoding)
+            $packages += $releaseInfo
+        }
         $archive = Join-Path $buildRoot 'gateway-ota-release.zip'
         Compress-Archive -LiteralPath $packages -DestinationPath $archive -Force
         Write-Output $archive
+        $releaseDirectory = Join-Path $mdk 'build/ota-releases'
+        New-Item -ItemType Directory -Path $releaseDirectory -Force | Out-Null
+        $webArchive = Join-Path $releaseDirectory "gateway-ota-v$Version.zip"
+        Copy-Item -LiteralPath $archive -Destination $webArchive
+        Write-Output $webArchive
+        if ($env:GATEWAY_OTA_UPLOAD_URL) {
+            & (Join-Path $PSScriptRoot 'register_release.ps1') -Archive $archive
+        }
     } finally {
         foreach ($path in @($files.manifest, $files.signature)) {
             if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }

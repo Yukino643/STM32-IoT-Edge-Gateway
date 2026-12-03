@@ -112,6 +112,24 @@ _Static_assert(sizeof(DTU_JSON_PREFIX "\"" ",\"rs485\":{\"station\":247,\"status
 /* 由 DTU 任务更新，供调试器查看。 */
 volatile dtu_app_stats_t dtu_app_stats;
 
+static dtu_report_t reports[DTU_REPORT_COUNT];
+static uint32_t report_sequence;
+
+bool dtu_app_next_report(uint32_t after, dtu_report_t *report)
+{
+    bool available = false;
+    taskENTER_CRITICAL();
+    const uint32_t pending = report_sequence - after;
+    if (pending != 0U) {
+        const uint32_t sequence = pending > DTU_REPORT_COUNT
+            ? report_sequence - DTU_REPORT_COUNT + 1U : after + 1U;
+        *report = reports[(sequence - 1U) % DTU_REPORT_COUNT];
+        available = true;
+    }
+    taskEXIT_CRITICAL();
+    return available;
+}
+
 HAL_StatusTypeDef dtu_app_init(void)
 {
 #ifdef GATEWAY_OTA_AB
@@ -522,6 +540,20 @@ void dtu_app_poll(void)
             if (send_pressure) {
                 last_sent_pressure_ms = pressure.sampled_ms;
                 have_sent_pressure = true;
+            }
+            if (send_modbus || send_pressure) {
+                dtu_report_t report = {
+                    .sent_ms = now,
+                    .pressure_pa = send_pressure ? pressure.pressure_pa : 0U,
+                    .temperature_deci_c = send_modbus ? sample.temperature_deci_c : 0,
+                    .humidity_deci_pct = send_modbus ? sample.humidity_deci_pct : 0U,
+                    .has_modbus = send_modbus,
+                    .has_pressure = send_pressure,
+                };
+                taskENTER_CRITICAL();
+                report.sequence = ++report_sequence;
+                reports[(report.sequence - 1U) % DTU_REPORT_COUNT] = report;
+                taskEXIT_CRITICAL();
             }
             ++dtu_app_stats.telemetry_started;
 #endif
