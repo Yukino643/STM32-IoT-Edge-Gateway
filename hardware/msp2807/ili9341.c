@@ -17,7 +17,7 @@ typedef struct {
     uint8_t data[15];
 } lcd_command_t;
 
-/* Power, gamma and portrait RGB565 settings from the MSP2807 F407 demo. */
+/* Power, gamma and RGB565 settings from the MSP2807 F407 demo. */
 static const lcd_command_t init_commands[] = {
     {0xCF, 3, {0x00, 0xC9, 0x30}},
     {0xED, 4, {0x64, 0x03, 0x12, 0x81}},
@@ -29,7 +29,7 @@ static const lcd_command_t init_commands[] = {
     {0xC1, 1, {0x00}},
     {0xC5, 2, {0x30, 0x30}},
     {0xC7, 1, {0xB7}},
-    {0x36, 1, {0x08}},
+    {0x36, 1, {0xA8}}, /* MADCTL: MY | MV | BGR, opposite landscape. */
     {0x3A, 1, {0x55}},
     {0xB1, 2, {0x00, 0x1A}},
     {0xB6, 2, {0x0A, 0xA2}},
