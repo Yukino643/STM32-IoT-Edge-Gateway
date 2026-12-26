@@ -3,6 +3,7 @@
 STM32F407 网关使用 FreeRTOS 采集环境数据和 RS485 Modbus RTU 温湿度，通过 LVGL 触摸屏显示，并经 4G DTU 上报到服务端供手机 App 查看。
 
 - `APP/` 和 `hardware/` 保存采集、显示与串口通信代码。
+- [F407 网关扩展板 PCB 工程](hardware/expansion-board/)保存嘉立创 EDA 专业版 `.epro2` 源文件。
 - `ota/` 保存 A/B Bootloader、签名校验、升级逻辑及发布脚本。
 - `server/` 保存 Python 遥测和 OTA 服务、systemd 单元与服务测试。
 - [`mobile/`](mobile/) 保存 Android App 的 Flutter 源码、构建配置及测试。
