@@ -1,6 +1,6 @@
 import asyncio
 from base64 import b64encode
-from collections import deque
+from collections import OrderedDict, deque
 from datetime import datetime, timedelta, timezone
 from hashlib import sha512
 from hmac import compare_digest, digest
@@ -23,10 +23,12 @@ from ota_console import OtaConflict, OtaConsole
 
 
 MAX_FRAME_BYTES = 512
+GATEWAY_DEVICE_ID = "gateway-01"
 OTA_SESSION_COOKIE = "__Host-gateway-ota"
 OTA_SESSION_AGE = 30 * 24 * 60 * 60
 MAX_CONNECTIONS = 16
 HISTORY_LIMIT = 30
+TELEMETRY_SESSIONS = 64
 METRIC_RANGES = (
     ("temperature", -273.15, 500),
     ("humidity", 0, 100),
@@ -56,11 +58,24 @@ class Samples:
             self._values[sample["test"]].update(
                 (key, sample[key]) for key, _, _ in METRIC_RANGES if key in sample)
         self._rs485 = rs485
+        self._sequences = OrderedDict()
         self._lock = Lock()
 
-    def append(self, sample):
+    def accept(self, sample, key, age_ms):
+        session, sequence = key[:16], int(key[16:], 16)
+        # TCP receiver calls this without an await; HTTP only reads the sample store.
+        if sequence > self._sequences.get(session, 0):
+            self.append(sample, age_ms)
+            logging.info("accepted gateway-01 sample (test=%s)", sample["test"])
+            self._sequences[session] = sequence
+        self._sequences.move_to_end(session)
+        if len(self._sequences) > TELEMETRY_SESSIONS:
+            self._sequences.popitem(last=False)
+
+    def append(self, sample, age_ms=0):
         with self._lock:
             now = datetime.now(timezone.utc)
+            sampled = now - timedelta(milliseconds=age_ms)
             if "rs485" in sample:
                 point = sample["rs485"]
                 age = point.get("age_ms")
@@ -69,7 +84,7 @@ class Samples:
                     "status": point["status"],
                     "raw": point.get("raw"),
                     "time": now.isoformat(),
-                    "sampled_at": (now - timedelta(milliseconds=age)).isoformat()
+                    "sampled_at": (sampled - timedelta(milliseconds=age)).isoformat()
                     if age is not None else None,
                 }
                 if not sample["test"]:
@@ -82,7 +97,7 @@ class Samples:
                 **values,
                 "cached": sample["cached"],
                 "test": sample["test"],
-                "time": now.isoformat(),
+                "time": sampled.isoformat(),
                 "updated": list(updates),
             }
             self._history.append(snapshot)
@@ -124,7 +139,7 @@ def decode_authenticated(frame, token):
         supplied.encode("utf-8"), token
     ):
         raise PermissionError("unauthorized")
-    if data.get("device_id") != "gateway-01":
+    if data.get("device_id") != GATEWAY_DEVICE_ID:
         raise ValueError("unknown_device")
     return data
 
@@ -152,6 +167,14 @@ def decode_telemetry(data):
     if not updates:
         raise ValueError("no_metrics")
     return {"cached": False, "test": data.get("test", False), **updates}
+
+
+def queued_sample(data):
+    key, age = data.get("q"), data.get("q_age")
+    if (not isinstance(key, str) or len(key) != 24 or any(c not in "0123456789abcdef" for c in key)
+            or key[16:] == "00000000" or type(age) is not int or not 0 <= age <= 0xffffffff):
+        raise ValueError("invalid_sample_sequence")
+    return key, age
 
 
 def json_bytes(data):
@@ -245,7 +268,7 @@ def ota_ab_reply(data, offers):
     if slot not in ("A", "B"):
         raise ValueError("invalid_ota_slot")
     offer = offers.get(slot)
-    if fields == {"v", "run"}:
+    if fields == {"v", "run"} or (fields == {"v", "run", "diag"} and data["diag"] is True):
         floor, running = data["v"], data["run"]
         if type(floor) is not int or type(running) is not int or not 0 < running <= floor <= 0xffffffff:
             raise ValueError("invalid_ota_version")
@@ -320,7 +343,8 @@ class GatewayApi(BaseHTTPRequestHandler):
             self._send(200, {"ok": True, "data": status})
         elif url.path == "/api/ota/console":
             if self.authorize_ota():
-                self._send(200, {"ok": True, "data": self.server.ota.snapshot(admin=True)})
+                data = self.server.ota.snapshot(admin=True)
+                self._send(200, {"ok": True, "data": {"device_id": GATEWAY_DEVICE_ID, **data}})
         elif url.path == "/api/sensor/latest":
             query = parse_qs(url.query)
             if query.get("source") == ["rs485"]:
@@ -401,16 +425,21 @@ class GatewayApi(BaseHTTPRequestHandler):
             self.update_ota_session(path == "/api/ota/login")
             return
         if path not in ("/api/ota/releases", "/api/ota/jobs", "/api/ota/stop",
+                        "/api/ota/build", "/api/ota/build-result",
+                        "/api/ota/settings", "/api/ota/settings-sync",
                         "/api/ota/recovery", "/api/ota/recovery-claim", "/api/ota/recovery-result"):
             self._send(404, {"ok": False, "code": "NOT_FOUND"})
             return
-        if not self.authorize_ota(bearer_only=path in ("/api/ota/recovery-claim", "/api/ota/recovery-result")):
+        if not self.authorize_ota(bearer_only=path in (
+                "/api/ota/recovery-claim", "/api/ota/recovery-result", "/api/ota/build-result",
+                "/api/ota/settings-sync")):
             return
         recovery_result = path == "/api/ota/recovery-result"
         upload = path == "/api/ota/releases" or recovery_result
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not (0 if recovery_result else 1) <= size <= (1024 * 1024 if upload else 2048):
+            limit = 1024 * 1024 if upload else 65536 if path == "/api/ota/settings-sync" else 4096
+            if not (0 if recovery_result else 1) <= size <= limit:
                 raise ValueError("INVALID_BODY_SIZE")
             body = self.rfile.read(size)
             if len(body) != size:
@@ -428,8 +457,20 @@ class GatewayApi(BaseHTTPRequestHandler):
                     result = None
                 elif path == "/api/ota/recovery":
                     result = self.server.ota.request_recovery(data.get("version"))
+                elif path == "/api/ota/build":
+                    result = self.server.ota.request_build(project=data.get("project"))
+                elif path == "/api/ota/settings":
+                    result = self.server.ota.request_settings(data)
+                elif path == "/api/ota/settings-sync":
+                    result = self.server.ota.sync_settings(data.get("profiles"), data.get("result"))
+                elif path == "/api/ota/build-result":
+                    request_id, success = data.get("id"), data.get("success")
+                    if type(request_id) is not int or type(success) is not bool:
+                        raise ValueError("INVALID_BUILD_RESULT")
+                    result = self.server.ota.finish_recovery(request_id, built=success)
                 elif path == "/api/ota/recovery-claim":
-                    result = self.server.ota.claim_recovery(data.get("versions"), data.get("local_max"))
+                    result = self.server.ota.claim_recovery(data.get("versions"), data.get("local_max"),
+                                                           data.get("current", False), data.get("projects"))
                 else:
                     result = self.server.ota.start(data.get("version"))
         except OtaConflict as error:
@@ -484,9 +525,13 @@ def make_receiver(samples, token, image=None, remote_b=None, ab_release=None, ot
                         writer.write(ota_probe_reply(data))
                         await asyncio.wait_for(writer.drain(), timeout=5)
                         continue
+                    if data.keys() - {"device_id", "token"} == {"ab", "job", "err", "at"} and ota:
+                        writer.write(ota.report_failure(data))
+                        await asyncio.wait_for(writer.drain(), timeout=5)
+                        continue
                     if "ab" in data:
-                        reply = (ota.reply(data, ota_ab_reply) if ota else
-                                 ota_ab_reply(data, ab_release.current() if ab_release else {}))
+                        reply, job_id = (ota.reply(data, ota_ab_reply) if ota else
+                                         (ota_ab_reply(data, ab_release.current() if ab_release else {}), None))
                         if "run" in data:
                             state = (data["ab"], data["run"], data["v"])
                             if state != last_ota_state:
@@ -497,20 +542,29 @@ def make_receiver(samples, token, image=None, remote_b=None, ab_release=None, ot
                         elif "at" in data:
                             logging.info("OTA batch slot=%s offset=%d blocks=%d wire_bytes=%d",
                                          data["ab"], data["at"], data.get("w", 1), len(reply))
-                        writer.write(reply[:OTA_AB_BURST_BYTES])
-                        await asyncio.wait_for(writer.drain(), timeout=5)
-                        if len(reply) > OTA_AB_BURST_BYTES:
-                            await asyncio.sleep(OTA_AB_BURST_GAP)
-                            writer.write(reply[OTA_AB_BURST_BYTES:])
+                        block_bytes = OTA_AB_BLOCK_BYTES if "n" in data else OTA_BLOCK_BYTES
+                        offset = data.get("at", 0)
+                        for start in range(0, len(reply), OTA_AB_BURST_BYTES):
+                            if start:
+                                await asyncio.sleep(OTA_AB_BURST_GAP)
+                            burst = reply[start:start + OTA_AB_BURST_BYTES]
+                            writer.write(burst)
                             await asyncio.wait_for(writer.drain(), timeout=5)
-                        if ota:
-                            ota.batch_sent(data, reply, OTA_AB_BLOCK_BYTES if "n" in data else OTA_BLOCK_BYTES)
+                            if job_id is not None:
+                                ota.batch_sent(job_id, data["at"], offset, burst, block_bytes)
+                                offset += burst.count(b"\n") * block_bytes
                         continue
                     if data.keys() & {"ota_download", "ota_offset", "ota_crc", "ota_slot"}:
                         writer.write(ota_download_reply(data, image, remote_b))
                         await asyncio.wait_for(writer.drain(), timeout=5)
                         continue
                     sample = decode_telemetry(data)
+                    if "q" in data or "q_age" in data:
+                        key, age = queued_sample(data)
+                        samples.accept(sample, key, age)
+                        writer.write(f"TEL ACK {key}\n".encode("ascii"))
+                        await asyncio.wait_for(writer.drain(), timeout=5)
+                        continue
                 except PermissionError:
                     writer.write(b'{"ok":false,"code":"UNAUTHORIZED"}\n')
                     await asyncio.wait_for(writer.drain(), timeout=5)

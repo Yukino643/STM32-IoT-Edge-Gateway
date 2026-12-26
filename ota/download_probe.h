@@ -14,6 +14,7 @@
 #include "signature.h"
 #define OTA_DOWNLOAD_BLOCK_BYTES 168U
 #define OTA_DOWNLOAD_WINDOW_BLOCKS 64U
+#define OTA_JOB_ID_BYTES 16U
 #define OTA_BASE64_BYTES(count) ((((count) + 2U) / 3U) * 4U)
 #define OTA_DOWNLOAD_TAG "OTA3 "
 #define OTA_DOWNLOAD_ENCODED_BYTES(count) OTA_BASE64_BYTES(count)
@@ -44,6 +45,7 @@ typedef struct {
     ota_download_state_t state;
 #ifdef GATEWAY_OTA_AB
     uint32_t window_end;
+    char job_id[OTA_JOB_ID_BYTES + 1U];
 #endif
 #if defined(GATEWAY_OTA_WRITE_PROBE) || defined(GATEWAY_OTA_REMOTE_SOURCE)
     ota_write_status_t flash_status;

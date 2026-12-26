@@ -8,51 +8,48 @@
   <style>
     /* ── 设计变量 ─────────────────────────────────────────── */
     :root {
-      --bg: #faf9f5;
-      --panel: #fffefa;
-      --device-panel: #edf0e7;
-      --device-line: #d5dbcc;
-      --deploy-panel: #c4e4ff;
-      --deploy-line: #78b8ef;
-      --history-panel: #ffe1b2;
-      --history-line: #e7a447;
-      --restore-ink: #78412f;
-      --restore-bg: #f5e7df;
+      --bg: #f2f6fc;
+      --sky: #e3edff;
+      --mist: #eaf6fa;
+      --panel: #fff;
+      --glass: rgb(255 255 255 / 86%);
+      --grid-line: rgb(65 111 178 / 7%);
+      --restore-ink: #255595;
+      --restore-bg: #e6effb;
 
-      --ink: #211f1b;
-      --ink-2: #49473e;
-      --muted: #625f55;
-      --faint: #7a7468;
+      --ink: #14213a;
+      --ink-2: #304560;
+      --muted: #536781;
+      --faint: #7387a4;
 
-      --line: #e5dfd5;
-      --line-2: #f1eee8;
-      --line-strong: #ccc5b7;
+      --line: #dce6f4;
+      --line-2: #edf2f9;
+      --line-strong: #a9bfdc;
 
-      --field: var(--panel);
-      --hover: #f9f6ef;
-
-      --accent: #a34e35;
-      --ornament-orange: #c77150;
-      --ornament-orange-paper: #f8e8de;
-      --ornament-blue: #5079d1;
-      --ornament-blue-paper: #e8effc;
-      --primary-hover: #413b33;
+      --field: #fbfdff;
+      --accent: #245cce;
+      --accent-deep: #1746af;
+      --accent-light: #e9f2ff;
+      --cyan: #1487b0;
+      --trace: #bed8fb;
+      --glass-glint: #2f65ce;
+      --glass-edge: rgb(255 255 255 / 34%);
+      --glass-depth: rgb(24 71 184 / 26%);
 
       --ok: #17845c;
-      --warn: #8a5d0d;
       --bad: #a8342f;
       --bad-weak: #fbeceb;
       --bad-line: #f0d4d2;
       --bad-border: #e6c9c7;
-      --shadow: rgba(48, 40, 31, .04);
+      --shadow: 0 16px 38px -18px rgb(32 76 146 / 30%), 0 3px 9px rgb(36 69 120 / 5%);
+      --button-shadow: 0 6px 14px -6px rgb(24 71 184 / 57%);
       --clear: transparent;
 
-      --r: 14px;
+      --r: 8px;
       --r-sm: 8px;
 
       --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
-      --sans: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-      --serif: Georgia, "Noto Serif CJK SC", "Songti SC", SimSun, serif;
+      --sans: "Segoe UI", system-ui, -apple-system, "Microsoft YaHei", sans-serif;
     }
 
     * { box-sizing: border-box; }
@@ -62,21 +59,25 @@
     html { -webkit-text-size-adjust: 100%; }
 
     body {
+      min-height: 100vh;
       margin: 0;
-      background: var(--bg);
+      background:
+        linear-gradient(var(--grid-line) 1px, var(--clear) 1px) center top / 56px 56px,
+        linear-gradient(90deg, var(--grid-line) 1px, var(--clear) 1px) center top / 56px 56px,
+        linear-gradient(145deg, var(--bg) 20%, var(--sky) 48%, var(--mist) 80%, var(--bg));
       color: var(--ink);
-      font: 13.5px/1.55 var(--sans);
+      font: 14px/1.55 var(--sans);
       -webkit-font-smoothing: antialiased;
     }
 
     /* ── 布局 ─────────────────────────────────────────────── */
     main {
       position: relative;
-      width: min(1080px, 100% - 40px);
-      margin: 48px auto 64px;
+      width: min(1120px, 100% - 48px);
+      margin: 36px auto 64px;
       display: grid;
       grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
-      gap: 20px;
+      gap: 24px;
     }
 
     /* #console 不生成盒子，其子元素直接参与 main 的网格 */
@@ -84,37 +85,54 @@
 
     h1 {
       grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 70px;
       margin: 0;
-      padding: 0 100px 16px 0;
-      border-bottom: 1px solid var(--line-strong);
-      font: 600 32px/1.25 var(--serif);
-      text-wrap: balance;
+      padding: 12px 148px 12px 16px;
+      background: var(--glass);
+      border: 1px solid var(--panel);
+      border-radius: var(--r);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(12px);
+      font: 750 24px/1.25 var(--sans);
     }
 
-    /* Decorative marks share the line weight of the panel dividers. */
     h1::before {
       content: "";
-      display: inline-block;
-      width: 23px;
-      height: 23px;
-      margin-inline-end: 12px;
-      vertical-align: 2px;
-      color: var(--ornament-orange);
+      flex: 0 0 auto;
+      width: 38px;
+      height: 38px;
+      color: var(--panel);
       background:
-        linear-gradient(currentColor 0 0) center / 1px 19px no-repeat,
-        linear-gradient(currentColor 0 0) center / 19px 1px no-repeat,
-        linear-gradient(45deg, var(--clear) 47%, currentColor 48% 52%, var(--clear) 53%) center / 13px 13px no-repeat,
-        linear-gradient(-45deg, var(--clear) 47%, currentColor 48% 52%, var(--clear) 53%) center / 13px 13px no-repeat,
-        var(--ornament-orange-paper);
-      border-radius: 5px;
+        linear-gradient(currentColor 0 0) 11px 12px / 16px 2px no-repeat,
+        linear-gradient(currentColor 0 0) 11px 18px / 11px 2px no-repeat,
+        linear-gradient(currentColor 0 0) 11px 24px / 16px 2px no-repeat,
+        linear-gradient(145deg, var(--accent), var(--accent-deep));
+      border-radius: var(--r-sm);
+      box-shadow: var(--button-shadow);
     }
 
-    #logout {
+    .console-toolbar {
       position: absolute;
-      top: 0;
-      right: 0;
+      top: 15px;
+      right: 15px;
       z-index: 2;
+      display: flex;
+      gap: 8px;
     }
+
+    #settings-open {
+      display: grid;
+      place-items: center;
+      width: 38px;
+      height: 38px;
+      padding: 0;
+      color: var(--accent);
+      background: var(--accent-light);
+    }
+    #settings-open:hover { border-color: var(--line-strong); background: var(--line-2); }
 
     #console > section:nth-of-type(1) { grid-column: 1; }
     #console > section:nth-of-type(2) {
@@ -128,62 +146,51 @@
 
     /* ── 面板 ─────────────────────────────────────────────── */
     section, .local-entry {
-      background: var(--panel);
-      border: 1px solid var(--line);
+      background: var(--glass);
+      border: 1px solid var(--panel);
       border-radius: var(--r);
-      box-shadow: 0 1px 2px var(--shadow);
-      padding: 22px 24px 24px;
+      box-shadow: var(--shadow);
+      padding: 24px 26px 26px;
       min-width: 0;
     }
 
-    section[aria-labelledby="device-title"] { background: var(--device-panel); border-color: var(--device-line); }
-    section[aria-labelledby="deploy-title"] { background: var(--deploy-panel); border-color: var(--deploy-line); }
-    section[aria-labelledby="history-title"] { background: var(--history-panel); border-color: var(--history-line); }
-
-    h2 {
-      margin: 0 0 16px;
-      font: 600 20px/1.35 var(--serif);
-      color: var(--ink);
+    section[aria-labelledby="device-title"] {
+      display: flex;
+      flex-direction: column;
+      background: linear-gradient(145deg, var(--panel) 12%, var(--accent-light) 100%);
     }
 
-    h2::before {
+    h2 {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 0 0 16px;
+      font: 700 18px/1.35 var(--sans);
+      color: var(--ink);
+      overflow-wrap: anywhere;
+    }
+
+    section h2::before {
       content: "";
-      display: inline-block;
-      width: 14px;
-      height: 14px;
-      margin-inline-end: 9px;
-      vertical-align: 1px;
-      border: 1px solid currentColor;
-      border-radius: 3px;
+      flex: 0 0 28px;
+      height: 28px;
+      color: var(--accent);
+      border: 1px solid var(--line);
+      border-radius: 7px;
     }
 
     #device-title::before {
-      color: var(--ornament-orange);
-      background: linear-gradient(currentColor 0 0) center / 5px 5px no-repeat, var(--ornament-orange-paper);
+      background: linear-gradient(currentColor 0 0) center / 8px 8px no-repeat, var(--accent-light);
     }
 
     #deploy-title::before {
-      color: var(--ornament-blue);
-      background: linear-gradient(currentColor 0 0) center / 8px 1px no-repeat,
-        linear-gradient(currentColor 0 0) center / 1px 8px no-repeat, var(--ornament-blue-paper);
+      background: linear-gradient(currentColor 0 0) center / 12px 2px no-repeat,
+        linear-gradient(currentColor 0 0) center / 2px 12px no-repeat, var(--accent-light);
     }
 
     #history-title::before {
-      color: var(--ornament-blue);
-      background: repeating-linear-gradient(to bottom, currentColor 0 1px, var(--clear) 1px 3px)
-        center / 6px 7px no-repeat, var(--ornament-blue-paper);
-    }
-
-    #history-title { position: relative; padding-inline-end: 60px; }
-    #history-title::after {
-      content: "";
-      position: absolute;
-      inset: 50% 0 auto auto;
-      width: 48px;
-      height: 6px;
-      transform: translateY(-50%);
-      background: repeating-linear-gradient(to right, var(--ornament-blue) 0 2px, var(--clear) 2px 6px);
-      mask-image: linear-gradient(to right, var(--clear), var(--ink));
+      background: repeating-linear-gradient(to bottom, currentColor 0 2px, var(--clear) 2px 5px)
+        center / 10px 12px no-repeat, var(--accent-light);
     }
 
     /* ── 设备读数 ─────────────────────────────────────────── */
@@ -199,8 +206,15 @@
     /* 第一项（已确认版本）作为主角，独占一行 */
     dl > div:first-child {
       grid-column: 1 / -1;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--line-strong);
+      margin-top: 8px;
+      padding: 22px 18px 20px;
+      background:
+        linear-gradient(90deg, var(--clear), var(--accent-light)),
+        repeating-linear-gradient(90deg, var(--clear) 0 19px, var(--grid-line) 19px 20px),
+        repeating-linear-gradient(var(--clear) 0 19px, var(--grid-line) 19px 20px),
+        var(--field);
+      border: 1px solid var(--trace);
+      border-radius: var(--r);
     }
 
     dt, th, label {
@@ -223,34 +237,50 @@
 
     #running {
       margin-top: 4px;
-      font-size: 42px;
+      font-size: 44px;
       line-height: 1.15;
-      font-weight: 600;
-      color: var(--ink);
+      font-weight: 700;
+      color: var(--accent-deep);
     }
+
+    .ota-flow {
+      display: grid;
+      align-content: center;
+      flex: 1;
+      width: min(100%, 420px);
+      margin: 20px auto 0;
+    }
+
+    .ota-flow svg { display: block; width: 100%; height: auto; }
+    .ota-flow-icon {
+      fill: url(#ota-flow-glass);
+      stroke: var(--glass-edge);
+      filter: drop-shadow(0 4px 4px var(--glass-depth));
+    }
+    .ota-flow-symbol { fill: none; stroke: var(--panel); stroke-width: 1.6; }
+    .ota-flow-link { fill: none; stroke: var(--line-strong); }
+
+    .ota-flow-data {
+      fill: none;
+      stroke: var(--accent);
+      stroke-width: 2;
+      stroke-dasharray: 4 20;
+      animation: ota-flow-right 1.15s linear infinite;
+    }
+
+    .ota-flow-data + .ota-flow-data { animation-delay: -.5s; }
+    @keyframes ota-flow-right { to { stroke-dashoffset: -24; } }
 
     /* ── 下发表单 ─────────────────────────────────────────── */
     .deploy-heading {
       display: flex;
-      align-items: start;
+      align-items: center;
       justify-content: space-between;
       gap: 10px;
       margin: 0 0 16px;
     }
 
     .deploy-heading h2 { margin: 0; }
-
-    .upload-firmware:not(:disabled) {
-      color: var(--muted);
-      background: var(--panel);
-      border-color: var(--line);
-    }
-    #recover:not(:disabled) {
-      color: var(--restore-ink);
-      background: var(--restore-bg);
-      border-color: var(--restore-bg);
-    }
-    .upload-firmware:hover:not(:disabled), #recover:hover:not(:disabled) { border-color: var(--line-strong); }
 
     .upload-status { margin: 0; font-size: 12px; color: var(--muted); }
     .upload-status:not(:empty) { margin-top: 8px; }
@@ -272,11 +302,36 @@
     .recovery {
       margin-top: 16px;
       padding-top: 12px;
-      border-top: 1px solid var(--deploy-line);
+      border-top: 1px solid var(--line);
     }
     #recovery-source { min-width: 0; font-family: var(--mono); }
-    #recovery-status { grid-column: 1 / -1; margin-top: 0; }
+    #recovery-status, #build-status { grid-column: 1 / -1; margin-top: 0; }
     #recovery-status:empty { display: none; }
+    #build, #builder-start { grid-column: 2; grid-row: 1; }
+    #build-title { grid-column: 1; grid-row: 1; margin: 0; min-width: 0; }
+    #build-status { overflow-wrap: anywhere; }
+    #settings-dialog {
+      box-sizing: border-box;
+      width: min(460px, calc(100% - 32px));
+      max-height: calc(100% - 32px);
+      margin: auto;
+      padding: 24px;
+      color: var(--ink);
+      background: var(--panel);
+      border: 1px solid var(--panel);
+      border-radius: var(--r);
+      box-shadow: var(--shadow);
+    }
+    #settings-dialog::backdrop {
+      background: color-mix(in srgb, var(--ink) 38%, transparent);
+      backdrop-filter: blur(5px);
+    }
+    .settings-block { display: grid; gap: 6px; margin-top: 14px; }
+    .settings-block :is(input, select) { width: 100%; min-width: 0; }
+    .settings-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    #settings-message { margin: 14px 0 0; }
+    #settings-message:empty { display: none; }
+    #settings-message[data-state="bad"] { color: var(--bad); }
 
     #stop {
       grid-column: 1 / -1;
@@ -297,7 +352,7 @@
     }
 
     input, select, button {
-      min-height: 40px;
+      min-height: 42px;
       max-width: 100%;
       padding: 8px 12px;
       font: inherit;
@@ -306,7 +361,7 @@
       border-radius: var(--r-sm);
       background: var(--field);
       transition: border-color .14s ease, background-color .14s ease,
-                  transform .06s ease, color .14s ease;
+                  transform .12s ease, color .14s ease, filter .14s ease;
     }
 
     select {
@@ -316,33 +371,45 @@
       background-image:
         linear-gradient(45deg, var(--clear) 50%, var(--faint) 50%),
         linear-gradient(135deg, var(--faint) 50%, var(--clear) 50%);
-      background-position: calc(100% - 17px) 17px, calc(100% - 12px) 17px;
+      background-position: calc(100% - 17px) center, calc(100% - 12px) center;
       background-size: 5px 5px, 5px 5px;
       background-repeat: no-repeat;
       cursor: pointer;
     }
 
-    input:hover, select:hover, #logout:hover:not(:disabled) { border-color: var(--line-strong); }
+    input:hover, select:hover { border-color: var(--line-strong); }
 
     input:focus-visible, select:focus-visible, button:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
     }
 
-    button { cursor: pointer; font-weight: 550; }
+    button { cursor: pointer; font-weight: 600; }
 
-    button.primary {
-      background: var(--ink);
-      border-color: var(--ink);
+    button.primary:not(:disabled),
+    button.glass-action:not(:disabled) {
+      background: linear-gradient(145deg, var(--accent), var(--accent-deep));
+      border-color: var(--accent-deep);
       color: var(--panel);
+      box-shadow: var(--button-shadow);
     }
 
-    button.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+    button.primary:hover:not(:disabled) { background: var(--accent-deep); }
 
+    button.glass-action:not(:disabled) {
+      background:
+        radial-gradient(ellipse at 30% 0%, rgb(255 255 255 / 10%), var(--clear) 62%),
+        linear-gradient(155deg, var(--glass-glint), var(--accent) 46%, var(--accent-deep));
+      box-shadow: inset 0 1px 1px var(--glass-edge), var(--button-shadow);
+    }
+
+    @media (hover: hover) {
+      button:not(:disabled, #stop):hover { transform: translateY(-1px); }
+      button.glass-action:hover:not(:disabled) { filter: brightness(1.04); }
+    }
     button:active:not(:disabled) { transform: translateY(1px); }
 
-    /* 禁用态用中性底而不是把品牌绿整块透明化，保证文字仍可读 */
-    button:disabled, #stop:disabled, #logout:disabled {
+    button:disabled, #stop:disabled {
       cursor: default;
       background: var(--line-2);
       border-color: var(--line);
@@ -353,11 +420,7 @@
       min-height: 38px;
       padding: 6px 14px;
       font-size: 12px;
-      color: var(--muted);
-      background: var(--panel);
     }
-
-    #logout:hover:not(:disabled) { color: var(--ink); }
 
     /* ── 任务状态与进度 ───────────────────────────────────── */
     #job-state, .progress-value {
@@ -415,12 +478,12 @@
 
     progress::-webkit-progress-bar { background: var(--line); border-radius: 999px; }
     progress::-webkit-progress-value {
-      background: var(--accent);
+      background: linear-gradient(90deg, var(--accent), var(--cyan));
       border-radius: 999px;
       transition: width .35s ease;
     }
     progress::-moz-progress-bar {
-      background: var(--accent);
+      background: linear-gradient(90deg, var(--accent), var(--cyan));
       border-radius: 999px;
     }
 
@@ -468,30 +531,29 @@
     th:nth-child(5), td:nth-child(5) { width: 136px; }
 
     th {
-      padding: 0 10px 1px;
+      padding: 0 12px 1px;
     }
 
     td {
-      padding: 12px 10px;
-      border-block: 1px solid var(--record-border);
-      background: var(--record-fill);
+      padding: 12px;
+      border-block: 1px solid var(--line);
+      background: var(--field);
       color: var(--ink-2);
       font-variant-numeric: tabular-nums;
     }
 
-    #history tr:nth-child(4n + 1) { --record-fill: #96d2ff; --record-border: #3489d8; }
-    #history tr:nth-child(4n + 2) { --record-fill: #86eac0; --record-border: #269a70; }
-    #history tr:nth-child(4n + 3) { --record-fill: #ffc76e; --record-border: #bb700b; }
-    #history tr:nth-child(4n) { --record-fill: #ffaddd; --record-border: #ca5b9e; }
+    #history tr:nth-child(even) td { background: var(--accent-light); }
 
     #history td:first-child {
-      border-inline-start: 1px solid var(--record-border);
-      border-radius: 12px 0 0 12px;
+      border-inline-start: 3px solid var(--trace);
+      border-radius: var(--r) 0 0 var(--r);
+      color: var(--accent-deep);
+      font-weight: 700;
     }
 
     #history td:last-child {
-      border-inline-end: 1px solid var(--record-border);
-      border-radius: 0 12px 12px 0;
+      border-inline-end: 1px solid var(--line);
+      border-radius: 0 var(--r) var(--r) 0;
     }
 
     td:not(:nth-child(3)) { font-family: var(--mono); }
@@ -537,11 +599,11 @@
       grid-template-columns: minmax(0, 1fr) auto;
       gap: 8px 10px;
       align-items: center;
-      padding: 20px 22px 22px;
-      background: var(--panel);
-      border: 1px solid var(--line);
+      padding: 22px 24px 24px;
+      background: var(--glass);
+      border: 1px solid var(--panel);
       border-radius: var(--r);
-      box-shadow: 0 1px 2px var(--shadow);
+      box-shadow: var(--shadow);
     }
 
     #login label { grid-column: 1 / -1; }
@@ -564,7 +626,7 @@
       grid-column: 1;
       justify-self: start;
       width: min(420px, 100%);
-      margin-top: -20px;
+      margin-top: -24px;
       border-radius: 0 0 var(--r) var(--r);
       border-left-width: 1px;
     }
@@ -609,9 +671,14 @@
 
     /* ── 手机宽度：读数两列、表格去掉发起时间列，避免折行与横向溢出 ── */
     @media (max-width: 620px) {
-      h1 { font-size: 26px; }
-      h1::before { margin-inline-end: 8px; vertical-align: 0; }
+      main { width: calc(100% - 24px); }
+      h1 { min-height: 62px; gap: 8px; padding: 10px 123px 10px 10px; font-size: 18px; }
+      h1::before { width: 30px; height: 30px; background-position: 7px 8px, 7px 14px, 7px 20px, center; }
+      .console-toolbar { top: 11px; right: 10px; gap: 6px; }
+      #settings-open { min-height: 40px; width: 36px; }
+      #logout { min-height: 40px; padding-inline: 9px; }
       section { padding: 18px; }
+      #running { font-size: 36px; }
       table { table-layout: auto; }
       th:nth-child(1), td:nth-child(1),
       th:nth-child(2), td:nth-child(2),
@@ -634,9 +701,13 @@
 
     main.local-preview > h1,
     main:has(> #login:not([hidden])) > h1 {
-      padding-inline: 0;
-      border-bottom: 0;
-      text-align: center;
+      justify-content: center;
+      padding: 0;
+      background: var(--clear);
+      border: 0;
+      box-shadow: none;
+      backdrop-filter: none;
+      font-size: 28px;
     }
 
     .local-preview > :is(#login, #error) { display: none; }
@@ -659,33 +730,97 @@
   </form>
   <p id="error" role="alert"></p>
   <div id="console" hidden>
-    <button id="logout" type="button">退出登录</button>
+    <div class="console-toolbar">
+      <button id="settings-open" type="button" title="高级设置" aria-label="高级设置" aria-haspopup="dialog">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12.2 2h-.4a2 2 0 0 0-2 1.8l-.1 1a7.8 7.8 0 0 0-1.6.9l-.9-.4a2 2 0 0 0-2.6.9l-.2.4a2 2 0 0 0 .6 2.7l.8.5a7.8 7.8 0 0 0 0 1.9l-.8.5a2 2 0 0 0-.6 2.7l.2.4a2 2 0 0 0 2.6.9l.9-.4a7.8 7.8 0 0 0 1.6.9l.1 1a2 2 0 0 0 2 1.8h.4a2 2 0 0 0 2-1.8l.1-1a7.8 7.8 0 0 0 1.6-.9l.9.4a2 2 0 0 0 2.6-.9l.2-.4a2 2 0 0 0-.6-2.7l-.8-.5a7.8 7.8 0 0 0 0-1.9l.8-.5a2 2 0 0 0 .6-2.7l-.2-.4a2 2 0 0 0-2.6-.9l-.9.4a7.8 7.8 0 0 0-1.6-.9l-.1-1A2 2 0 0 0 12.2 2Z" transform="translate(0 1)"/>
+          <circle cx="12" cy="11.8" r="2.75"/>
+        </svg>
+      </button>
+      <button id="logout" class="glass-action" type="button">退出登录</button>
+    </div>
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
+      <form id="settings-form">
+        <h2 id="settings-title">高级设置</h2>
+        <div class="settings-block">
+          <label for="build-project">构建工程</label>
+          <select id="build-project" aria-describedby="project-help" autofocus><option value="">等待构建电脑上线</option></select>
+          <p id="project-help" class="upload-status" hidden>构建电脑只登记了一个工程。登记其他工程后，可在这里直接切换。</p>
+        </div>
+        <div class="settings-block">
+          <label for="project-root">工程根目录</label>
+          <input id="project-root" type="text" required maxlength="512" spellcheck="false">
+        </div>
+        <div class="settings-block">
+          <label for="output-dir">ZIP 输出目录</label>
+          <input id="output-dir" type="text" maxlength="512" placeholder="留空使用工程的默认目录" spellcheck="false">
+        </div>
+        <p id="settings-message" class="upload-status" role="status"></p>
+        <div class="settings-actions">
+          <button id="settings-close" type="button">关闭</button>
+          <button id="settings-save" class="primary" type="submit">保存路径</button>
+        </div>
+      </form>
+    </dialog>
     <section aria-labelledby="device-title">
-      <h2 id="device-title">设备 gateway-01</h2>
+      <h2 id="device-title">设备</h2>
       <dl>
         <div><dt>已确认版本</dt><dd id="running">—</dd></div>
         <div><dt>当前槽位</dt><dd id="slot">—</dd></div>
         <div><dt>最低允许版本</dt><dd id="floor">—</dd></div>
         <div><dt>最近设备确认回报</dt><dd id="seen">—</dd></div>
       </dl>
+      <figure class="ota-flow" aria-hidden="true">
+        <svg viewBox="0 0 360 66" width="360" height="66"
+             stroke-linecap="round" stroke-linejoin="round">
+          <defs>
+            <linearGradient id="ota-flow-glass" x2="70%" y2="100%">
+              <stop stop-color="var(--glass-glint)"/>
+              <stop offset=".46" stop-color="var(--accent)"/>
+              <stop offset="1" stop-color="var(--accent-deep)"/>
+            </linearGradient>
+          </defs>
+          <path class="ota-flow-link" d="M88 33h63m-5-4 5 4-5 4M208 33h63m-5-4 5 4-5 4"/>
+          <path class="ota-flow-data" d="M88 33h56"/>
+          <path class="ota-flow-data" d="M208 33h56"/>
+          <g class="ota-flow-icon">
+            <rect x="37" y="10" width="46" height="46" rx="8"/>
+            <rect x="157" y="10" width="46" height="46" rx="8"/>
+            <rect x="277" y="10" width="46" height="46" rx="8"/>
+          </g>
+          <g class="ota-flow-symbol">
+            <rect x="48" y="24" width="24" height="15" rx="2"/>
+            <path d="M60 39v5m-5 0h10M172 40a5 5 0 0 1-1-10 8 8 0 0 1 15-1 5.5 5.5 0 0 1 1 11z"/>
+            <rect x="288" y="24" width="24" height="18" rx="3"/>
+            <path d="M293 33h5m4 0h5m-14 9v3m7-3v3m7-3v3"/>
+          </g>
+        </svg>
+      </figure>
     </section>
     <section aria-labelledby="deploy-title">
       <div class="deploy-heading">
         <h2 id="deploy-title">固件下发</h2>
-        <button class="upload-firmware" type="button">添加固件</button>
+        <button class="upload-firmware glass-action" type="button">添加固件</button>
         <input class="firmware-file" type="file" accept=".zip" aria-label="固件发布包" hidden>
       </div>
       <div class="actions">
         <label for="release">版本</label>
         <select id="release"></select>
-        <button id="deploy" class="primary" disabled>下发 OTA</button>
+        <button id="deploy" class="glass-action" disabled>下发 OTA</button>
         <button id="stop" hidden>停止提供固件</button>
       </div>
       <p class="upload-status" role="status"></p>
       <div class="actions recovery">
+        <h3 id="build-title">本地构建</h3>
+        <button id="build" class="glass-action" type="button" disabled>构建当前固件</button>
+        <button id="builder-start" class="glass-action" type="button" hidden>启动本机构建器</button>
+        <p id="build-status" class="upload-status" role="status">等待构建电脑上线</p>
+      </div>
+      <div class="actions recovery">
         <label for="recovery-source">恢复旧版本</label>
         <select id="recovery-source" disabled></select>
-        <button id="recover" type="button" disabled>恢复此版本</button>
+        <button id="recover" class="glass-action" type="button" disabled>恢复此版本</button>
         <p id="recovery-status" class="upload-status" role="status"></p>
       </div>
       <p id="job-state" role="status"></p>
@@ -713,13 +848,27 @@
   const errors = {
     UPGRADE_IN_PROGRESS: "已有升级任务在运行",
     VERSION_NOT_ABOVE_FLOOR: "目标版本须高于设备最低允许版本",
-    RECOVERY_IN_PROGRESS: "已有恢复包正在构建",
+    RECOVERY_IN_PROGRESS: "已有固件构建任务在运行",
     RECOVERY_SOURCE_UNAVAILABLE: "构建电脑离线或未归档该版本源码",
-    RECOVERY_TIMEOUT: "恢复包构建超时",
-    RECOVERY_BUILD_FAILED: "恢复包构建或登记失败，请查看构建电脑日志",
+    BUILDER_OFFLINE: "构建电脑离线，请启动本地构建工具",
+    INVALID_BUILD_PROJECT: "当前工程不可用，请重新选择",
+    SETTINGS_PENDING: "正在保存工程路径，请稍候",
+    RECOVERY_TIMEOUT: "固件构建超时",
+    RECOVERY_BUILD_FAILED: "固件构建失败，请查看构建电脑日志",
     VERSION_EXHAUSTED: "已达到固件版本号上限"
   };
-  let activeJob = null, recoveryBusy = false, busy = false, timer, versionList, recoveryList;
+  const deviceErrors = {
+    auth: "设备拒绝固件签名或授权条件",
+    flash: "Flash 擦除、写入或回读失败",
+    image: "完整镜像校验失败",
+    timeout: "下载响应超时",
+    changed: "固件已变更或停止提供",
+    format: "设备无法生成下载请求"
+  };
+  let activeJob = null, recoveryBusy = false, builderOnline = false, busy = false, poll = null, timer, versionList, recoveryList;
+  let builderStartUntil = 0;
+  let deviceId, projectList, preferredProject = localStorage.getItem("ota.buildProject");
+  let projectSettings = {}, settingsPending = false, settingsSubmitting = false, settingsId, settingsDeadline;
 
   function time(value) {
     return value ? new Date(value).toLocaleString() : "—";
@@ -727,6 +876,11 @@
 
   function releaseLabel(release) {
     return `v${release.version}${release.restored_from ? `（恢复自 v${release.restored_from}）` : ""}`;
+  }
+
+  function transferStats(job) {
+    return job.wire_bytes == null ? ""
+      : `发送 ${job.wire_bytes.toLocaleString()} B · 重传固件 ${job.retransmit_bytes.toLocaleString()} B`;
   }
 
   async function api(path, data, token) {
@@ -750,9 +904,25 @@
     return result.data;
   }
 
-  function render({device, releases, jobs, recovery, recovery_versions = []}) {
+  function showSettingsMessage(message, bad = false) {
+    $("settings-message").textContent = message;
+    $("settings-message").dataset.state = bad ? "bad" : "";
+  }
+
+  function fillSettings() {
+    const paths = projectSettings[$("build-project").value];
+    $("project-root").value = paths?.project_root ?? "";
+    $("output-dir").value = paths?.output_dir ?? "";
+    showSettingsMessage(paths ? "" : builderOnline
+      ? "请选择已启用路径编辑的工程" : errors.BUILDER_OFFLINE);
+  }
+
+  function render({device_id, device, releases, jobs, recovery, recovery_versions = [],
+    builder_online = false, builder_projects = [], project_settings = {}, settings_update}) {
     const job = jobs[0];
     activeJob = job && ["waiting", "downloading", "confirming"].includes(job.status) ? job : null;
+    deviceId = device_id;
+    $("device-title").textContent = `设备 ${deviceId}`;
     $("running").textContent = device ? `v${device.version}` : "等待设备回报";
     $("slot").textContent = device?.slot ?? "—";
     $("floor").textContent = device ? `v${device.floor}` : "—";
@@ -772,6 +942,49 @@
       if ([...select.options].some((option) => option.value === selected && !option.disabled)) select.value = selected;
     }
     recoveryBusy = recovery?.status === "queued" || recovery?.status === "building";
+    builderOnline = builder_online;
+    projectSettings = Object.assign(Object.create(null), project_settings);
+    settingsPending = settings_update?.status === "pending";
+    const projectSignature = JSON.stringify([builderOnline, builder_projects]);
+    if (projectSignature !== projectList) {
+      projectList = projectSignature;
+      const select = $("build-project");
+      $("project-help").hidden = !builderOnline || builder_projects.length !== 1;
+      select.replaceChildren(...(builder_projects.length
+        ? [new Option("选择工程", ""), ...builder_projects.map(name => new Option(name, name))]
+        : [new Option(builderOnline ? "默认工程" : "等待构建电脑上线", "")]));
+      if (builder_projects.includes(preferredProject)) select.value = preferredProject;
+      else if (builder_projects.length === 1) select.value = builder_projects[0];
+      if ($("settings-dialog").open && !settingsId) fillSettings();
+    }
+    if (settingsId && settings_update?.id === settingsId && !settingsPending) {
+      settingsId = null;
+      const status = settings_update.status;
+      if (status === "saved") fillSettings();
+      showSettingsMessage({
+        saved: "已保存，下次构建使用新路径",
+        path: "工程路径无效，请填写本机磁盘上的现有目录",
+        project: "新目录的构建脚本或 Keil 工程与原配置不一致",
+        write: "无法创建输出目录或保存本机配置",
+        timeout: "构建电脑未及时回应，请刷新确认路径"
+      }[status], status !== "saved");
+    } else if (settingsId && Date.now() > settingsDeadline) {
+      settingsId = null;
+      showSettingsMessage("保存状态已过期，请关闭后重新打开设置确认路径", true);
+    }
+    const current = recovery?.source === 0;
+    const projectName = current && recovery.project ? `${recovery.project} · ` : "";
+    const buildState = $("build-status");
+    const buildMessage = current && recovery.status === "queued" ? "等待构建电脑接单"
+      : current && recovery.status === "building" ? `正在编译和签名 v${recovery.version}`
+      : current && recovery.status === "ready"
+        ? `已生成 gateway-ota-v${recovery.version}.zip，可从工程输出目录选择并上传`
+      : current && recovery.status === "failed" ? errors[recovery.error]
+      : builderOnline ? ($("build-project").value || "请在高级设置中选择工程")
+      : Date.now() < builderStartUntil ? "请在浏览器提示中选择打开，正在等待构建器上线"
+      : "构建器未上线，请在已配置的 Windows 电脑上启动";
+    if (buildState.textContent !== projectName + buildMessage) buildState.textContent = projectName + buildMessage;
+    buildState.dataset.state = current && recovery.status === "failed" ? "bad" : "";
     const sources = releases.filter(({version}) => recovery_versions.includes(version)
       || (recoveryBusy && version === recovery.source));
     const signature = sources.map(({version}) => version).join(",");
@@ -785,23 +998,25 @@
     }
     const recoveryState = $("recovery-status");
     const target = recovery?.version && `v${recovery.version}（恢复自 v${recovery.source}）`;
-    const message = recovery?.status === "queued" ? "等待构建电脑接单"
-      : recovery?.status === "building" ? `正在构建并签名 ${target}`
-      : recovery?.status === "failed" ? errors[recovery.error]
-      : recovery?.status === "dispatched" && job?.version !== recovery.version ? `${target} 已发起 OTA`
-      : !sources.length ? "等待构建电脑上线" : "";
+    const message = !current && recovery?.status === "queued" ? "等待构建电脑接单"
+      : !current && recovery?.status === "building" ? `正在构建并签名 ${target}`
+      : !current && recovery?.status === "failed" ? errors[recovery.error]
+      : !current && recovery?.status === "dispatched" && job?.version !== recovery.version ? `${target} 已发起 OTA`
+      : sources.length ? "" : builderOnline ? "暂无可构建的归档版本" : "等待构建电脑上线";
     if (recoveryState.textContent !== message) recoveryState.textContent = message;
-    recoveryState.dataset.state = recovery?.status === "failed" ? "bad" : "";
+    recoveryState.dataset.state = !current && recovery?.status === "failed" ? "bad" : "";
     updateControls();
     const stale = activeJob && activeJob.status !== "waiting" &&
       Date.now() - Date.parse(activeJob.updated_at) > 90000;
     $("job-state").textContent = job
-      ? `${releaseLabel(job)} · ${labels[job.status]}${stale ? " · 暂无新回报" : ""}` : "暂无升级任务";
+      ? `${releaseLabel(job)} · ${job.error ? "升级失败" : labels[job.status]}${stale ? " · 暂无新回报" : ""}` : "暂无升级任务";
     $("progress").hidden = !job?.size;
     $("progress").value = job?.size ? 100 * job.written / job.size : 0;
-    $("transfer").textContent = job?.size
-      ? `已回报写入 ${job.written.toLocaleString()} / ${job.size.toLocaleString()} 字节 · ${time(job.updated_at)}`
-      : job ? `最后更新 ${time(job.updated_at)}` : "";
+    $("transfer").textContent = job ? [
+      deviceErrors[job.error],
+      job.size ? `已回报写入 ${job.written.toLocaleString()} / ${job.size.toLocaleString()} 字节` : "",
+      transferStats(job), `最后更新 ${time(job.updated_at)}`
+    ].filter(Boolean).join(" · ") : "";
     const rows = jobs.map((entry) => {
       const row = document.createElement("tr");
       const version = row.insertCell();
@@ -812,9 +1027,15 @@
         origin.textContent = `恢复自 v${entry.restored_from}`;
         version.append(origin);
       }
-      for (const value of [entry.slot ?? "—", labels[entry.status],
+      for (const value of [entry.slot ?? "—", entry.error ? "升级失败" : labels[entry.status],
         time(entry.created_at), time(entry.updated_at)]) {
         row.insertCell().textContent = value;
+      }
+      for (const detail of [deviceErrors[entry.error], transferStats(entry)].filter(Boolean)) {
+        const line = document.createElement("small");
+        line.className = "restore-origin";
+        line.textContent = detail;
+        row.cells[2].append(line);
       }
       return row;
     });
@@ -823,36 +1044,61 @@
 
   function updateControls() {
     $("deploy").disabled = busy || recoveryBusy || !!activeJob || !$("release").value;
+    const savingSettings = settingsPending || settingsSubmitting || !!settingsId;
+    const settingsLocked = savingSettings || recoveryBusy || !!activeJob;
+    $("build-project").disabled = savingSettings || !builderOnline || $("build-project").options.length <= 2;
+    const canEdit = builderOnline && !!projectSettings[$("build-project").value] && !settingsLocked;
+    $("project-root").disabled = $("output-dir").disabled = $("settings-save").disabled = !canEdit;
+    $("builder-start").hidden = builderOnline || recoveryBusy;
+    $("build").hidden = !$("builder-start").hidden;
+    $("build").disabled = busy || settingsLocked || !builderOnline
+      || ($("build-project").options.length > 1 && !$("build-project").value);
     $("recovery-source").disabled = recoveryBusy || !recoveryList;
-    $("recover").disabled = busy || recoveryBusy || !!activeJob || !$("recovery-source").value;
+    $("recover").disabled = busy || settingsLocked || !$("recovery-source").value;
     $("stop").hidden = !activeJob;
     $("stop").disabled = busy;
   }
 
   function setLoggedIn(loggedIn) {
+    if (!loggedIn && $("settings-dialog").open) $("settings-dialog").close();
     $("login").hidden = loggedIn;
     $("console").hidden = !loggedIn;
   }
 
   async function refresh(action, mode) {
+    if (busy || (!action && poll)) return;
     clearTimeout(timer);
-    if (busy) return;
-    busy = true;
-    $("logout").disabled = true;
-    updateControls();
+    const read = action ? null : api("console");
+    poll = read;
+    if (action) {
+      busy = true;
+      $("logout").disabled = true;
+      updateControls();
+    }
     try {
       if (action) await action();
-      if (mode !== "logout") render(await api("console"));
+      if (mode !== "logout") {
+        const data = await (read ?? api("console"));
+        // 主动操作接管刷新后，丢弃之前发出的轮询结果。
+        if (poll !== read) return;
+        render(data);
+      }
       setLoggedIn(mode !== "logout");
       $("error").textContent = "";
     } catch (error) {
+      if (poll !== read) return;
       if (error.status === 401 || mode === "initial") setLoggedIn(false);
       $("error").textContent = mode === "initial" && error.status === 401 ? "" : error.message;
     } finally {
-      busy = false;
-      $("logout").disabled = false;
-      updateControls();
-      if (!$("console").hidden) timer = setTimeout(refresh, 1500);
+      if (poll === read) {
+        poll = null;
+        if (action) {
+          busy = false;
+          $("logout").disabled = false;
+        }
+        updateControls();
+        if (!$("console").hidden) timer = setTimeout(refresh, 1500);
+      }
     }
   }
 
@@ -866,17 +1112,56 @@
     refresh(() => api("logout"), "logout");
   });
   $("release").addEventListener("change", updateControls);
+  $("settings-open").addEventListener("click", () => {
+    if (!settingsId && !settingsSubmitting) fillSettings();
+    $("settings-dialog").showModal();
+  });
+  $("settings-close").addEventListener("click", () => $("settings-dialog").close());
+  $("build-project").addEventListener("change", () => {
+    preferredProject = $("build-project").value;
+    localStorage.setItem("ota.buildProject", preferredProject);
+    fillSettings();
+    updateControls();
+  });
+  $("settings-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = {
+      project: $("build-project").value,
+      project_root: $("project-root").value.trim(),
+      output_dir: $("output-dir").value.trim()
+    };
+    settingsSubmitting = true;
+    showSettingsMessage("正在保存到构建电脑…");
+    updateControls();
+    try {
+      settingsId = (await api("settings", data)).id;
+      settingsDeadline = Date.now() + 35000;
+      await refresh();
+    } catch (error) {
+      if (error.status === 401) setLoggedIn(false);
+      showSettingsMessage(error.message, true);
+    } finally {
+      settingsSubmitting = false;
+      updateControls();
+    }
+  });
+  $("build").addEventListener("click", () => refresh(() => api("build", {project: $("build-project").value || null})));
+  $("builder-start").addEventListener("click", () => {
+    builderStartUntil = Date.now() + 15000;
+    $("build-status").textContent = "请在浏览器提示中选择打开，正在等待构建器上线";
+    location.href = "stm32gateway-ota://start";
+  });
   $("recovery-source").addEventListener("change", updateControls);
   $("recover").addEventListener("click", () => {
     const version = Number($("recovery-source").value);
-    if (confirm(`构建 v${version} 的恢复包，并向 gateway-01 下发？`)) {
+    if (confirm(`构建 v${version} 的恢复包，并向 ${deviceId} 下发？`)) {
       refresh(() => api("recovery", {version}));
     }
   });
   $("deploy").addEventListener("click", () => {
     const version = Number($("release").value);
     const label = $("release").selectedOptions[0].text;
-    if (confirm(`向 gateway-01 下发 ${label}？`)) refresh(() => api("jobs", {version}));
+    if (confirm(`向 ${deviceId} 下发 ${label}？`)) refresh(() => api("jobs", {version}));
   });
   $("stop").addEventListener("click", () => {
     const id = activeJob.id;
@@ -896,7 +1181,8 @@
       "等待设备下载": "warn",
       "等待设备确认": "warn",
       "下载中": "warn",
-      "已停止提供固件": "idle"
+      "已停止提供固件": "idle",
+      "升级失败": "bad"
     };
     const state = document.getElementById("job-state");
     const progress = document.getElementById("progress");
@@ -909,7 +1195,7 @@
     const paint = () => {
       for (const row of history.rows) {
         const cell = row.cells[2];
-        cell.dataset.state = states[cell.textContent] || "idle";
+        cell.dataset.state = states[cell.firstChild.textContent] || "idle";
       }
       const next = states[state.textContent.split(" · ")[1]] || "idle";
       state.dataset.state = next;
@@ -933,7 +1219,7 @@
 
     const button = document.querySelector(".upload-firmware");
     const picker = document.querySelector(".firmware-file");
-    const status = document.querySelector(".upload-status");
+    const status = button.closest("section").querySelector(":scope > .upload-status");
     const show = (text, state) => {
       status.textContent = text;
       status.dataset.state = state;

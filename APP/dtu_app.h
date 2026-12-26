@@ -24,6 +24,9 @@ typedef struct {
     uint32_t reply_overflows;
     uint32_t rx_discontinuities;
     uint32_t rx_poll_errors;
+    uint32_t backlog_dropped;
+    uint32_t backlog_acked;
+    uint32_t backlog_rng_errors;
 } dtu_app_stats_t;
 
 extern volatile dtu_app_stats_t dtu_app_stats;

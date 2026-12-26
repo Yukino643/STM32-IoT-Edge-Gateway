@@ -1,4 +1,7 @@
 #include "ili9341.h"
+#include "main.h"
+#include "FreeRTOS.h"
+#include "semphr.h"
 
 #define LCD_CS GPIO_PIN_11
 #define LCD_DC GPIO_PIN_12
@@ -43,11 +46,26 @@ static const lcd_command_t init_commands[] = {
 };
 
 static SPI_HandleTypeDef lcd_spi;
+static DMA_HandleTypeDef lcd_dma;
+static StaticSemaphore_t dma_done_storage;
+static SemaphoreHandle_t dma_done;
 static lcd_state_t state;
 static HAL_StatusTypeDef failure;
 static uint32_t state_since;
 static size_t command_index;
-static uint8_t wire_pixels[ILI9341_WIDTH * ILI9341_STRIPE_ROWS * 2U];
+
+static void dma_finished(DMA_HandleTypeDef *dma)
+{
+    (void)dma;
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(dma_done, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+void DMA1_Stream7_IRQHandler(void)
+{
+    HAL_DMA_IRQHandler(&lcd_dma);
+}
 
 static HAL_StatusTypeDef fail(HAL_StatusTypeDef status)
 {
@@ -77,6 +95,7 @@ HAL_StatusTypeDef ili9341_init(void)
     __HAL_RCC_GPIOB_CLK_ENABLE();
     __HAL_RCC_GPIOD_CLK_ENABLE();
     __HAL_RCC_SPI3_CLK_ENABLE();
+    __HAL_RCC_DMA1_CLK_ENABLE();
     __HAL_RCC_SPI3_FORCE_RESET();
     __HAL_RCC_SPI3_RELEASE_RESET();
 
@@ -118,6 +137,31 @@ HAL_StatusTypeDef ili9341_init(void)
     if (status != HAL_OK) {
         return fail(status);
     }
+    if (dma_done == NULL) {
+        dma_done = xSemaphoreCreateBinaryStatic(&dma_done_storage);
+    }
+    lcd_dma = (DMA_HandleTypeDef){
+        .Instance = DMA1_Stream7,
+        .Init = {
+            .Channel = DMA_CHANNEL_0,
+            .Direction = DMA_MEMORY_TO_PERIPH,
+            .PeriphInc = DMA_PINC_DISABLE,
+            .MemInc = DMA_MINC_ENABLE,
+            .PeriphDataAlignment = DMA_PDATAALIGN_HALFWORD,
+            .MemDataAlignment = DMA_MDATAALIGN_HALFWORD,
+            .Mode = DMA_NORMAL,
+            .Priority = DMA_PRIORITY_LOW,
+            .FIFOMode = DMA_FIFOMODE_DISABLE,
+        },
+    };
+    status = HAL_DMA_Init(&lcd_dma);
+    if (status != HAL_OK) {
+        return fail(status);
+    }
+    lcd_dma.XferCpltCallback = dma_finished;
+    lcd_dma.XferErrorCallback = dma_finished;
+    HAL_NVIC_SetPriority(DMA1_Stream7_IRQn, 6U, 0U);
+    HAL_NVIC_EnableIRQ(DMA1_Stream7_IRQn);
     command_index = 0U;
     state_since = HAL_GetTick();
     state = LCD_RESET_LOW;
@@ -171,20 +215,15 @@ HAL_StatusTypeDef ili9341_poll(void)
     }
 }
 
-HAL_StatusTypeDef ili9341_write_rows(uint16_t x, uint16_t y, const uint16_t *pixels,
-                                     size_t width, size_t rows)
+HAL_StatusTypeDef ili9341_start_write(uint16_t x, uint16_t y, const uint16_t *pixels,
+                                    size_t width, size_t rows)
 {
     if (state != LCD_READY || pixels == NULL || x >= ILI9341_WIDTH || y >= ILI9341_HEIGHT ||
         width == 0U || width > ILI9341_WIDTH - x || rows == 0U ||
-        rows > ILI9341_STRIPE_ROWS || rows > ILI9341_HEIGHT - y) {
+        rows > ILI9341_HEIGHT - y || width * rows > UINT16_MAX) {
         return HAL_ERROR;
     }
 
-    const size_t length = width * rows;
-    for (size_t i = 0U; i < length; ++i) {
-        wire_pixels[2U * i] = (uint8_t)(pixels[i] >> 8U);
-        wire_pixels[2U * i + 1U] = (uint8_t)pixels[i];
-    }
     uint16_t x2 = (uint16_t)(x + width - 1U);
     uint16_t y2 = (uint16_t)(y + rows - 1U);
     const uint8_t columns[] = {(uint8_t)(x >> 8U), (uint8_t)x, (uint8_t)(x2 >> 8U), (uint8_t)x2};
@@ -193,10 +232,59 @@ HAL_StatusTypeDef ili9341_write_rows(uint16_t x, uint16_t y, const uint16_t *pix
     if (status == HAL_OK) {
         status = send_command(0x2BU, pages, sizeof(pages));
     }
-    if (status == HAL_OK) {
-        status = send_command(0x2CU, wire_pixels, (uint16_t)(length * 2U));
+    const uint8_t write = 0x2CU;
+    if (status != HAL_OK) {
+        return status;
     }
-    return status;
+    HAL_GPIO_WritePin(GPIOD, LCD_DC, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIOD, LCD_CS, GPIO_PIN_RESET);
+    status = HAL_SPI_Transmit(&lcd_spi, &write, 1U, LCD_SPI_TIMEOUT_MS);
+    if (status != HAL_OK) {
+        return fail(status);
+    }
+
+    /* SPI sends each native RGB565 halfword MSB first, without a byte-swap copy. */
+    __HAL_SPI_DISABLE(&lcd_spi);
+    SET_BIT(SPI3->CR1, SPI_CR1_DFF);
+    HAL_GPIO_WritePin(GPIOD, LCD_DC, GPIO_PIN_SET);
+    (void)xSemaphoreTake(dma_done, 0U);
+    status = HAL_DMA_Start_IT(&lcd_dma, (uint32_t)(uintptr_t)pixels,
+                              (uint32_t)(uintptr_t)&SPI3->DR, width * rows);
+    if (status != HAL_OK) {
+        return fail(status);
+    }
+    __DMB();
+    SET_BIT(SPI3->CR2, SPI_CR2_TXDMAEN);
+    __HAL_SPI_ENABLE(&lcd_spi);
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef ili9341_wait_write(void)
+{
+    const bool done = xSemaphoreTake(dma_done, pdMS_TO_TICKS(LCD_SPI_TIMEOUT_MS)) == pdTRUE;
+    CLEAR_BIT(SPI3->CR2, SPI_CR2_TXDMAEN);
+    if (!done || lcd_dma.ErrorCode != HAL_DMA_ERROR_NONE) {
+        HAL_NVIC_DisableIRQ(DMA1_Stream7_IRQn);
+        if ((lcd_dma.Instance->CR & DMA_SxCR_EN) != 0U &&
+            HAL_DMA_Abort(&lcd_dma) != HAL_OK &&
+            (lcd_dma.Instance->CR & DMA_SxCR_EN) != 0U) {
+            Error_Handler();
+        }
+        HAL_NVIC_ClearPendingIRQ(DMA1_Stream7_IRQn);
+        return fail(done ? HAL_ERROR : HAL_TIMEOUT);
+    }
+
+    /* DMA completion means DR was loaded. Keep CS asserted through the last bit. */
+    const uint32_t started = HAL_GetTick();
+    while ((SPI3->SR & (SPI_SR_TXE | SPI_SR_BSY)) != SPI_SR_TXE) {
+        if (HAL_GetTick() - started >= LCD_SPI_TIMEOUT_MS) {
+            return fail(HAL_TIMEOUT);
+        }
+    }
+    HAL_GPIO_WritePin(GPIOD, LCD_CS, GPIO_PIN_SET);
+    __HAL_SPI_DISABLE(&lcd_spi);
+    CLEAR_BIT(SPI3->CR1, SPI_CR1_DFF);
+    return HAL_OK;
 }
 
 HAL_StatusTypeDef ili9341_backlight(bool enabled)

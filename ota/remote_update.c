@@ -128,24 +128,29 @@ static ota_write_status_t erase_sectors(uint32_t sector, uint32_t count)
 }
 
 #ifdef GATEWAY_OTA_AB
-uint32_t ota_remote_begin_signed(const uint8_t *manifest, size_t length, uint32_t crc)
+ota_write_status_t ota_remote_begin_signed(const uint8_t *manifest, size_t length, uint32_t crc,
+                                           uint32_t *size)
 {
     if (authorized || !ota_remote_can_download() ||
         ota_signature_authorize_update(manifest, length, ota_public_key, SCB->VTOR,
             ota_remote_version_floor(), &release) != OTA_SIGNATURE_OK ||
         (release.size & 3U) != 0U) {
-        return 0U;
+        return OTA_WRITE_AUTHORIZATION;
     }
     const bool slot_a = release.target_base == OTA_SLOT_A_BASE;
-    if (erase_sectors(slot_a ? FLASH_SECTOR_1 : FLASH_SECTOR_2, 1U) != OTA_WRITE_OK ||
-        erase_sectors(slot_a ? FLASH_SECTOR_5 : FLASH_SECTOR_8,
-                      (release.size + 0x1FFFFUL) / 0x20000UL) != OTA_WRITE_OK) {
-        return 0U;
+    ota_write_status_t status = erase_sectors(slot_a ? FLASH_SECTOR_1 : FLASH_SECTOR_2, 1U);
+    if (status == OTA_WRITE_OK) {
+        status = erase_sectors(slot_a ? FLASH_SECTOR_5 : FLASH_SECTOR_8,
+                               (release.size + 0x1FFFFUL) / 0x20000UL);
+    }
+    if (status != OTA_WRITE_OK) {
+        return status;
     }
     image_crc = crc;
     next_offset = 0U;
     authorized = true;
-    return release.size;
+    *size = release.size;
+    return OTA_WRITE_OK;
 }
 #else
 ota_write_status_t ota_remote_begin(uint32_t size, uint32_t crc)
@@ -180,9 +185,11 @@ ota_write_status_t ota_remote_write(uint32_t offset, const uint8_t *block, size_
 
 ota_write_status_t ota_remote_finish(void)
 {
-    if (!authorized || !ota_remote_can_download() || next_offset != release.size ||
-        ota_signature_check_image(&release, (const uint8_t *)release.target_base, release.size) != OTA_SIGNATURE_OK) {
-        return OTA_WRITE_READBACK;
+    if (!authorized || !ota_remote_can_download() || next_offset != release.size) {
+        return OTA_WRITE_LAYOUT;
+    }
+    if (ota_signature_check_image(&release, (const uint8_t *)release.target_base, release.size) != OTA_SIGNATURE_OK) {
+        return OTA_WRITE_IMAGE;
     }
     /* Publish the magic last, after the candidate and the rest of the record have been read back. */
 #ifdef GATEWAY_OTA_AB

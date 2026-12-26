@@ -72,11 +72,20 @@ virtualFolder:
           files:
             - path: ../hardware/key/key.h
             - path: ../hardware/key/key.c
+            - path: ../hardware/key/expansion_key.h
+            - path: ../hardware/key/expansion_key.c
           folders: []
         - name: led
           files:
             - path: ../hardware/led/led.h
             - path: ../hardware/led/led.c
+            - path: ../hardware/led/expansion_led.h
+            - path: ../hardware/led/expansion_led.c
+          folders: []
+        - name: buzzer
+          files:
+            - path: ../hardware/buzzer/buzzer.h
+            - path: ../hardware/buzzer/buzzer.c
           folders: []
     - name: freeRTOS
       files: []
@@ -124,6 +133,8 @@ virtualFolder:
       files:
         - path: ../APP/environment_app.c
         - path: ../APP/uart_app.c
+        - path: ../APP/dtu_app.c
+        - path: ../APP/rs485_app.c
         - path: ../APP/ringbuffer.c
         - path: ../APP/tft_app.c
         - path: ../APP/key_app.c
@@ -262,9 +273,10 @@ targets:
         - ../Drivers/CMSIS/Device/ST/STM32F4xx/Include
         - ../Drivers/CMSIS/Include
         - ../hardware/msp2807
-        - ../hardware/aht20_bmp280
         - ../hardware/key
         - ../hardware/led
+        - ../hardware/buzzer
+        - ../hardware/aht20_bmp280
         - ../APP
         - ../freeRTOS/inc
         - ../freeRTOS/src
@@ -298,7 +310,7 @@ targets:
             one-elf-section-per-function: true
             optimization: level-1
             short-enums#wchar: true
-            warnings: ac5-like-warnings
+            warnings: all-warnings
           global:
             output-debug-info: enable
             use-microLIB: true

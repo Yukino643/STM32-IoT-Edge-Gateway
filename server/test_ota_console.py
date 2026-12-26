@@ -113,6 +113,7 @@ class OtaFlowTest(unittest.TestCase):
                 self.assertIn(attribute, cookie.split("; ")[1:])
             session = {"Cookie": cookie.split(";", 1)[0]}
             self.assertEqual(http("/api/ota/console", headers=session)[0], 200)
+            self.assertEqual(admin_view()["device_id"], "gateway-01")
             self.assertEqual(http("/api/ota/jobs", '{"version":16}', headers=session)[0], 403)
             self.assertEqual(http("/api/ota/stop", '{"id":1}', headers=session)[0], 403)
             self.assertEqual(http("/api/ota/logout", b"", headers=session)[0], 403)
@@ -125,12 +126,14 @@ class OtaFlowTest(unittest.TestCase):
             self.assertEqual(app_history(), {"device": None, "history": []})
             with socket.create_connection(("127.0.0.1", dtu_port), timeout=3) as sock, sock.makefile("rb") as replies:
                 self.assertEqual(request(sock, replies, ab="A", run=15, v=15), b"OTA3 OFF\n")
+                self.assertEqual(admin_view()["device_id"], "gateway-01")
                 self.assertEqual(app_view()["version"], 15)
                 self.assertEqual(http("/api/ota/jobs", '{"version":16}', headers=session | same_origin)[0], 200)
                 self.assertEqual(http("/api/ota/jobs", '{"version":16}', True)[0], 409)
                 manifest = request(sock, replies, ab="A", run=15, v=15)
                 self.assertTrue(manifest.startswith(b"OTA3 META "))
                 crc = manifest.split()[2].decode()
+                self.assertTrue(request(sock, replies, ab="A", at=0, crc=crc, n=168, w=1).startswith(b"OTA3 00000000 "))
                 self.assertTrue(request(sock, replies, ab="A", at=0, crc=crc, n=168, w=1).startswith(b"OTA3 00000000 "))
                 self.assertTrue(request(sock, replies, ab="A", at=168, crc=crc, n=168, w=1).startswith(b"OTA3 000000a8 "))
                 self.assertEqual(admin_view()["jobs"][0]["written"], 168)
@@ -157,6 +160,8 @@ class OtaFlowTest(unittest.TestCase):
                     while admin_view()["jobs"][0]["status"] != "confirming" and time.monotonic() < deadline:
                         time.sleep(.01)
                     self.assertEqual(admin_view()["jobs"][0]["status"], "confirming")
+                    self.assertEqual(admin_view()["jobs"][0]["wire_bytes"], 4 * 248)
+                    self.assertEqual(admin_view()["jobs"][0]["retransmit_bytes"], 168)
                     self.assertEqual(app_view()["version"], 15)
                     self.assertEqual(request(sock, replies, ab="B", run=16, v=16), b"OTA3 OFF\n")
                     self.assertEqual(admin_view()["jobs"][0]["status"], "succeeded")
@@ -223,5 +228,89 @@ class OtaFlowTest(unittest.TestCase):
                     self.assertEqual(request(sock, replies, ab="B", run=22, v=22), b"OTA3 OFF\n")
                     self.assertEqual(app_history()["history"][1:], history["history"])
                     self.assertEqual(app_history()["history"][0]["status"], "succeeded")
+                    self.assertEqual(http("/api/ota/releases", release_archive(23), True)[0], 200)
+                    self.assertEqual(http("/api/ota/jobs", '{"version":23}', True)[0], 200)
+                    manifest = request(sock, replies, ab="A", run=22, v=22, diag=True)
+                    self.assertTrue(manifest.startswith(b"OTA3 META "))
+                    key = manifest.split()[4].decode()
+                    self.assertEqual(len(key), 16)
+                    for error in ("auth", "flash"):
+                        self.assertEqual(request(sock, replies, ab="A", job=key, err=error, at=0),
+                                         f"OTA3 ACK {key}\n".encode())
+                    result = admin_view()["jobs"][0]
+                    self.assertEqual((result["status"], result["error"]), ("failed", "auth"))
+                    self.assertEqual(http("/api/ota/jobs", '{"version":23}', True)[0], 200)
+                    new_key = request(sock, replies, ab="A", run=22, v=22, diag=True).split()[4].decode()
+                    self.assertNotEqual(key, new_key)
+                    self.assertEqual(request(sock, replies, ab="A", job=key, err="timeout", at=0),
+                                     f"OTA3 ACK {key}\n".encode())
+                    self.assertEqual(admin_view()["jobs"][0]["status"], "waiting")
+                    self.assertEqual(request(sock, replies, ab="A", job=new_key, err="image", at=672),
+                                     f"OTA3 ACK {new_key}\n".encode())
+                    result = admin_view()["jobs"][0]
+                    self.assertEqual((result["status"], result["error"], result["written"]),
+                                     ("failed", "image", 672))
+                    build = "/api/ota/build"
+                    self.assertEqual(http("/api/ota/login", b"", True, headers=same_origin,
+                                          response_headers=response_headers)[0], 200)
+                    session = {"Cookie": response_headers["Set-Cookie"].split(";", 1)[0]}
+                    self.assertEqual(http(build, "{}", headers=session)[0], 403)
+                    self.assertEqual(http(build, "{}", True)[1]["code"], "BUILDER_OFFLINE")
+                    local_builder = '{"versions":[],"local_max":25,"current":true}'
+                    self.assertIsNone(http(claim, local_builder, True)[1]["data"])
+                    before = admin_view()
+                    self.assertTrue(before["builder_online"])
+                    self.assertEqual(before["recovery_versions"], [])
+                    self.assertEqual(http(build, "{}", headers=session | same_origin)[0], 200)
+                    self.assertIsNone(http(claim, builder, True)[1]["data"])
+                    assignment = http(claim, local_builder, True)[1]["data"]
+                    self.assertEqual(assignment, {"id": 3, "source": 0, "version": 26})
+                    result = "/api/ota/build-result"
+                    complete = '{"id":3,"success":true}'
+                    self.assertEqual(http(result, complete, headers=session | same_origin)[0], 401)
+                    self.assertEqual(http("/api/ota/recovery-result?id=3", release_archive(26), True)[0], 400)
+                    self.assertEqual(http(result, complete, True)[0], 200)
+                    after = admin_view()
+                    self.assertEqual(after["recovery"]["status"], "ready")
+                    self.assertEqual(after["releases"], before["releases"])
+                    self.assertEqual(after["jobs"], before["jobs"])
+                    self.assertEqual(http("/api/ota/releases", release_archive(26), True)[0], 200)
+                    self.assertEqual(admin_view()["jobs"], before["jobs"])
+                    profiles = {"versions": [15], "local_max": 26, "current": True,
+                                "projects": ["F407 网关", "实验工程"]}
+                    self.assertIsNone(http(claim, json.dumps(profiles), True)[1]["data"])
+                    self.assertEqual(admin_view()["builder_projects"], profiles["projects"])
+                    self.assertEqual(admin_view()["recovery_versions"], [15])
+                    for invalid in ({}, {"project": "../other"}):
+                        self.assertEqual(http(build, json.dumps(invalid), True)[1]["code"], "INVALID_BUILD_PROJECT")
+                    selected = json.dumps({"project": "实验工程"})
+                    self.assertEqual(http(build, selected, True)[0], 200)
+                    self.assertIsNone(http(claim, local_builder, True)[1]["data"])
+                    assignment = http(claim, json.dumps(profiles), True)[1]["data"]
+                    self.assertEqual(assignment, {"id": 4, "source": 0, "version": 27, "project": "实验工程"})
+                    self.assertEqual(http(result, '{"id":4,"success":true}', True)[0], 200)
+                    self.assertEqual(admin_view()["recovery"]["project"], "实验工程")
+                    self.assertEqual(admin_view()["jobs"], before["jobs"])
+
+                    settings = "/api/ota/settings"
+                    sync = "/api/ota/settings-sync"
+                    paths = {"project_root": "D:/新位置", "output_dir": "D:/发布包"}
+                    change = json.dumps(dict(paths, project="实验工程"))
+                    self.assertEqual(http(settings, change, True)[1]["code"], "BUILDER_OFFLINE")
+                    old_paths = {"project_root": "D:/原位置", "output_dir": ""}
+                    old_state = json.dumps({"profiles": {"实验工程": old_paths}})
+                    self.assertEqual(http(sync, old_state, headers=session | same_origin)[0], 401)
+                    self.assertIsNone(http(sync, old_state, True)[1]["data"])
+                    self.assertEqual(http(settings, change, headers=session)[0], 403)
+                    update = http(settings, change, headers=session | same_origin)[1]["data"]
+                    self.assertEqual(http(build, selected, True)[1]["code"], "SETTINGS_PENDING")
+                    self.assertEqual(http(sync, old_state, True)[1]["data"],
+                                     dict(paths, project="实验工程", id=update["id"]))
+                    report = {"profiles": {"实验工程": paths}, "result": dict(update, status="saved")}
+                    self.assertEqual(http(sync, json.dumps(report), True)[0], 200)
+                    view = admin_view()
+                    self.assertEqual(view["project_settings"]["实验工程"], paths)
+                    self.assertEqual(view["settings_update"], dict(update, status="saved"))
+                    self.assertEqual(view["jobs"], before["jobs"])
             finally:
                 stop_service(proc)

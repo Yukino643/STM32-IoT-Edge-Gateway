@@ -22,7 +22,7 @@ typedef struct {
     uint8_t *dma_storage;
     uint16_t dma_size;
     uint16_t dma_read;
-    uint8_t tx_storage[UART_TX_CAPACITY];
+    uint8_t tx_storage[UART_OWNED_TX_CAPACITY];
     bool recovery_required;
     bool stream_broken;
     uint32_t pending_rx_faults;
@@ -250,7 +250,7 @@ static bool tx_can_start(uart_port_t *port)
 
 HAL_StatusTypeDef uart_try_transmit_owned(UART_HandleTypeDef *uart, const uint8_t *data, uint16_t size)
 {
-    if (uart == NULL || uart == &huart1 || data == NULL || size == 0U || size > UART_TX_CAPACITY) {
+    if (uart == NULL || uart == &huart1 || data == NULL || size == 0U || size > UART_OWNED_TX_CAPACITY) {
         return HAL_ERROR;
     }
     uart_port_t *port = find_port(uart);

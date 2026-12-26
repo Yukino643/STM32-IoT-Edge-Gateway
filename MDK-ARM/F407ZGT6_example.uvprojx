@@ -341,7 +341,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,STM32F407xx</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;../hardware/msp2807;../hardware/key;../hardware/led;../hardware/aht20_bmp280;../APP;../freeRTOS/inc;../freeRTOS/src;../Middlewares/lvgl;../Middlewares/lvgl/include;../Middlewares</IncludePath>
+              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;../hardware/msp2807;../hardware/key;../hardware/led;../hardware/buzzer;../hardware/aht20_bmp280;../APP;../freeRTOS/inc;../freeRTOS/src;../Middlewares/lvgl;../Middlewares/lvgl/include;../Middlewares</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -881,6 +881,16 @@
               <FileType>1</FileType>
               <FilePath>..\hardware\key\key.c</FilePath>
             </File>
+            <File>
+              <FileName>expansion_key.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\hardware\key\expansion_key.h</FilePath>
+            </File>
+            <File>
+              <FileName>expansion_key.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\hardware\key\expansion_key.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -895,6 +905,31 @@
               <FileName>led.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\hardware\led\led.c</FilePath>
+            </File>
+            <File>
+              <FileName>expansion_led.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\hardware\led\expansion_led.h</FilePath>
+            </File>
+            <File>
+              <FileName>expansion_led.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\hardware\led\expansion_led.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>hardware/buzzer</GroupName>
+          <Files>
+            <File>
+              <FileName>buzzer.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\hardware\buzzer\buzzer.h</FilePath>
+            </File>
+            <File>
+              <FileName>buzzer.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\hardware\buzzer\buzzer.c</FilePath>
             </File>
           </Files>
         </Group>

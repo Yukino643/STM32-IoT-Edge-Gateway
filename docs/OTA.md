@@ -59,6 +59,33 @@
 4. 手动登记时，打开 `/ota`，点击「添加固件」，选择构建生成在 `MDK-ARM/build/ota-releases/` 的 `gateway-ota-v<版本>.zip`。上传只登记版本。选择版本并点击「下发 OTA」后，设备才会开始获取 A/B 包。任务完成要等设备上报已确认的目标版本，最终批次已由服务端发出时显示「等待设备确认」。设备在串口输出的具体错误原因仍由串口查看。
 5. 从已验收的旧版源码构建恢复包时，在 `build_flash_boot.ps1 -DualSlot` 的现有构建参数中指定新发布号 `-Version 20` 和来源 `-RestoredFrom 18`。构建脚本须包含该参数，旧版源码也须与设备当前配置兼容。上传后，网页在固件选择、任务状态和历史中标明「恢复自 v18」。来源标记用于运维追踪，设备继续校验镜像签名，并要求新发布号高于版本门槛。
 
+### 网页构建当前固件
+
+在编写固件的 Windows 电脑上启动本地构建工具。沿用上面的 `GATEWAY_OTA_UPLOAD_URL` 和管理令牌配置，`$signingKeyPath` 填设备已信任的签名私钥路径：
+
+```powershell
+Set-Location -LiteralPath 'E:\CODE32\F407ZGT6_example'
+pwsh -NoLogo -NoProfile -File .\ota\run_recovery_builder.ps1 -SigningKeyPath $signingKeyPath
+```
+
+保持此窗口运行。在 Keil 中保存 C 源码后，在网页点击「构建当前固件」。工具从选定工程读取已保存源码，自动分配版本号，编译 A/B 槽并签名。点击「添加固件」上传生成的 `gateway-ota-v<版本>.zip`，再选版本并点击「下发 OTA」。构建期间 STM32 可以断电。
+
+已配置 Windows 本机启动入口的电脑，可以直接在网页「本地构建」区点击「启动本机构建器」，并在浏览器提示中选择打开。该入口只启动 Windows 任务计划中的 `STM32 Gateway OTA Builder`，不会自动创建构建或升级任务。计划任务通过 `-IdleTimeoutSeconds 600` 在 10 分钟无任务后退出，不再随登录常驻；其他电脑未配置本机入口时，仍可用上面的 PowerShell 命令启动。
+
+需要搬迁工程或使用多个工程时，把 `run_recovery_builder.ps1` 放在独立目录，例如 `%LOCALAPPDATA%\STM32GatewayOTA`。在同一目录用 UTF-8 保存 `projects.json`：
+
+```json
+{
+  "F407 网关": {
+    "project_root": "E:\\CODE32\\F407ZGT6_example",
+    "output_dir": "E:\\CODE32\\F407ZGT6_example\\MDK-ARM\\build\\ota-releases",
+    "keil_root": "D:\\Keil_v5"
+  }
+}
+```
+
+启动时加上 `-ConfigPath <projects.json 路径>`。打开网页右上角齿轮，在「高级设置」选择已配置的工程并直接保存新路径。构建工具保存到本机配置后立即生效，网页会记住选择。将 ZIP 输出目录留空时，使用该工程的 `MDK-ARM/build/ota-releases/`。网页支持把已有工程迁到新的本机目录，目标目录需包含同一份构建脚本和 Keil 工程文件。新增不同工程、调整 Keil 路径或单独指定 `signing_key` 时，在本机构建配置中设置。每个工程提供 `ota/build_flash_boot.ps1`，接受现有的 A/B 构建参数并生成同格式的包。接入另一台设备时须匹配设备的 Flash 槽位、签名公钥和 OTA 协议。
+
 ### 网页一键恢复
 
 在构建电脑上，把可恢复的版本分别归档到 `v18`、`v19` 等干净的 Git 工作树。每棵工作树保留对应版本的源码和支持 `-RestoredFrom` 的构建脚本，云端也应已登记该版本。沿用上面的上传地址和令牌配置，在构建电脑启动：
@@ -78,6 +105,8 @@ pwsh -NoLogo -NoProfile -File ota/run_recovery_builder.ps1 -SourceRoot $sourceRo
 | v18 恢复源码 | 标签 `firmware-v18-source`，提交 `cc2a209` |
 | v19 恢复源码 | 标签 `firmware-v19-source`，提交 `515ecef` |
 | v20、v21 恢复包 | `releases/gateway-ota-v20.zip`、`releases/gateway-ota-v21.zip`，分别恢复自 v18、v19 |
+| v22、v23、v24、v26 实机确认包 | `releases/gateway-ota-v22.zip`、`releases/gateway-ota-v23.zip`、`releases/gateway-ota-v24.zip`、`releases/gateway-ota-v26.zip` |
+| v25 归档包 | `releases/gateway-ota-v25.zip`，云端无登记或实机确认记录 |
 
 在一份完整克隆中可用 `git worktree add --detach ../ota-sources/v18 firmware-v18-source` 和 `git worktree add --detach ../ota-sources/v19 firmware-v19-source` 重建来源目录，再将 `../ota-sources` 作为 `-SourceRoot`。现有 v20、v21 包仍受设备最低版本门槛约束，重新恢复时使用当时分配的新发布号。
 
@@ -97,6 +126,14 @@ pwsh -NoLogo -NoProfile -File ota/run_recovery_builder.ps1 -SourceRoot $sourceRo
 4G DTU 以 115200 8N1 将数据转发到 STM32。一次下发 64 块时，实测反复只推进 33 块，其余数据等约 3 秒后重试。v15 保留每窗口 64 块的请求，服务端分两段发送，每段最多 7,936 字节，间隔 0.85 秒，让串口有时间排空。
 
 BMP280 在 4G 下载期间曾出现 I²C 读失败。切换到 GPIO 软件 I²C 后，下载期间气压持续更新。实机对照确认了回归结果，电气层根因尚未测定。
+
+## 离线验证的新增能力
+
+- **OTA 失败诊断**：新版固件根据云端下发的任务编号上报验签授权、Flash 操作、镜像校验、响应超时等错误。服务端确认收到后设备才停止上报，迟到或重复的报告不会修改新任务或覆盖已有结论。升级成功依然以设备回报确认版本为准。
+- **单次 OTA 传输统计**：网页当前任务和历史记录显示固件数据帧的 TCP 应用层发送字节数，以及重复发送的原始固件字节数。计数随任务存入 SQLite，已有记录保留并继续显示。应用层数字与 SIM 计费流量口径不同。
+- **4G 断网补传**：设备供电时用 32 条 RAM 队列保存环境数据和 RS485 快照，两个数据源均正常采样时覆盖约 38 秒。队列满时丢最旧记录，收到匹配 ACK 才确认；服务进程内按启动标识和序号去重，采样时间按设备携带的记录等待时间估算。设备重启会清空队列，服务重启会清空去重记录。
+
+实机发布时先更新云端程序和网页，再下发带补传功能的固件。真实 4G 掉线恢复、实机升级和重传流量仍待上板验证。
 
 ## 本地检查
 

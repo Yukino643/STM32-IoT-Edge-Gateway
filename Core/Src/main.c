@@ -173,7 +173,6 @@ int main(void)
     Error_Handler();
   }
 
-  tft_app_bind_task(tft_handle);
   vTaskStartScheduler();
 
   /* Cortex-M上正常启动后不应返回。 */
@@ -216,7 +215,11 @@ void SystemClock_Config(void)
   RCC_OscInitStruct.PLL.PLLM = 8;
   RCC_OscInitStruct.PLL.PLLN = 336;
   RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
+#ifdef GATEWAY_OTA_AB
+  RCC_OscInitStruct.PLL.PLLQ = 7; /* 336 MHz / 7 为 RNG 提供 48 MHz 时钟。 */
+#else
   RCC_OscInitStruct.PLL.PLLQ = 4;
+#endif
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();

@@ -113,20 +113,30 @@ static void receive_manifest(ota_download_t *download, const uint8_t *line, size
     const size_t crc_at = sizeof(prefix) - 1U;
     const size_t data_at = crc_at + OTA_DOWNLOAD_CRC_BYTES + 1U;
     uint8_t manifest[OTA_SIGNED_MANIFEST_BYTES];
+    const size_t end = data_at + OTA_BASE64_BYTES(sizeof(manifest));
     uint32_t crc;
-    _Static_assert(sizeof(prefix) + OTA_DOWNLOAD_CRC_BYTES + OTA_BASE64_BYTES(sizeof(manifest)) <=
+    _Static_assert(sizeof(prefix) + OTA_DOWNLOAD_CRC_BYTES + OTA_BASE64_BYTES(sizeof(manifest)) +
+                   1U + OTA_JOB_ID_BYTES <=
                    OTA_DOWNLOAD_LINE_BYTES, "Signed manifest must fit the OTA line buffer");
-    if (length != data_at + OTA_BASE64_BYTES(sizeof(manifest)) || memcmp(line, prefix, crc_at) != 0 ||
+    if ((length != end && length != end + 1U + OTA_JOB_ID_BYTES) || memcmp(line, prefix, crc_at) != 0 ||
         line[data_at - 1U] != ' ' || !parse_hex(line + crc_at, OTA_DOWNLOAD_CRC_BYTES, &crc) ||
         !decode_base64(line + data_at, manifest, sizeof(manifest))) {
         return;
     }
-    download->size = ota_remote_begin_signed(manifest, sizeof(manifest), crc);
-    if (download->size == 0U) {
+    if (length != end) {
+        uint32_t high, low;
+        if (line[end] != ' ' || !parse_hex(line + end + 1U, 8U, &high) ||
+            !parse_hex(line + end + 9U, 8U, &low) || (high | low) == 0U) {
+            return;
+        }
+        memcpy(download->job_id, line + end + 1U, OTA_JOB_ID_BYTES);
+    }
+    download->expected_crc = crc;
+    download->flash_status = ota_remote_begin_signed(manifest, sizeof(manifest), crc, &download->size);
+    if (download->flash_status != OTA_WRITE_OK) {
         download->state = OTA_DOWNLOAD_FLASH_ERROR;
         return;
     }
-    download->expected_crc = crc;
     download->attempts = 0U;
 }
 #else

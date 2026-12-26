@@ -112,6 +112,8 @@ const char *ota_write_status_text(ota_write_status_t status)
     case OTA_WRITE_PROGRAM:  return "failed: Flash program";
     case OTA_WRITE_LOCK:     return "failed: Flash lock";
     case OTA_WRITE_READBACK: return "failed: Flash readback mismatch";
+    case OTA_WRITE_AUTHORIZATION: return "failed: release authorization";
+    case OTA_WRITE_IMAGE:    return "failed: image validation";
     }
     return "failed: unknown Flash status";
 }

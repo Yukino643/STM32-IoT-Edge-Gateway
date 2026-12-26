@@ -7,13 +7,14 @@
 
 #define ILI9341_WIDTH 320U
 #define ILI9341_HEIGHT 240U
-#define ILI9341_STRIPE_ROWS 8U
 
 /* Owned by the display task. Poll returns HAL_BUSY during reset and sleep-out. */
 HAL_StatusTypeDef ili9341_init(void);
 HAL_StatusTypeDef ili9341_poll(void);
-HAL_StatusTypeDef ili9341_write_rows(uint16_t x, uint16_t y, const uint16_t *pixels,
-                                     size_t width, size_t rows);
+/* Pixels must stay in DMA-accessible SRAM until wait_write returns. */
+HAL_StatusTypeDef ili9341_start_write(uint16_t x, uint16_t y, const uint16_t *pixels,
+                                    size_t width, size_t rows);
+HAL_StatusTypeDef ili9341_wait_write(void);
 HAL_StatusTypeDef ili9341_backlight(bool enabled);
 
 #endif

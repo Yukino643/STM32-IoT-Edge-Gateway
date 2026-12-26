@@ -11,6 +11,8 @@
                 "e:\\CODE32\\F407ZGT6_example\\hardware\\msp2807",
                 "e:\\CODE32\\F407ZGT6_example\\hardware\\key",
                 "e:\\CODE32\\F407ZGT6_example\\hardware\\led",
+                "e:\\CODE32\\F407ZGT6_example\\hardware\\buzzer",
+                "e:\\CODE32\\F407ZGT6_example\\hardware\\aht20_bmp280",
                 "e:\\CODE32\\F407ZGT6_example\\APP",
                 "e:\\CODE32\\F407ZGT6_example\\freeRTOS\\inc",
                 "e:\\CODE32\\F407ZGT6_example\\freeRTOS\\src",

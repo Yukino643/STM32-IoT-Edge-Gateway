@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from io import BytesIO
 import json
+from secrets import token_hex
 import sqlite3
 from threading import Lock
 from time import time
@@ -10,6 +11,8 @@ from zipfile import ZipFile
 
 ACTIVE = ("waiting", "downloading", "confirming")
 RECOVERY_TIMEOUT = 900
+CURRENT_SOURCE = 0
+DEVICE_ERRORS = ("auth", "flash", "image", "timeout", "changed", "format")
 
 
 class OtaConflict(ValueError):
@@ -25,6 +28,9 @@ class OtaConsole:
         self.path = path
         self.load_package = load_package
         self.lock = Lock()
+        self.settings_profiles = {}
+        self.settings_seen = 0
+        self.settings_update = None
         with self.database() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS releases (
@@ -47,12 +53,26 @@ class OtaConsole:
                 );
                 CREATE TABLE IF NOT EXISTS recovery_requests (
                     id INTEGER PRIMARY KEY, source INTEGER NOT NULL, version INTEGER,
-                    status TEXT NOT NULL, deadline INTEGER NOT NULL, error TEXT
+                    status TEXT NOT NULL, deadline INTEGER NOT NULL, error TEXT, project TEXT
                 );
                 CREATE TABLE IF NOT EXISTS recovery_builder (
-                    id INTEGER PRIMARY KEY, versions TEXT NOT NULL, seen INTEGER NOT NULL
+                    id INTEGER PRIMARY KEY, versions TEXT NOT NULL, seen INTEGER NOT NULL,
+                    projects TEXT NOT NULL DEFAULT '[]'
                 );
             """)
+            if not any(row["name"] == "project" for row in db.execute("PRAGMA table_info(recovery_requests)")):
+                db.execute("ALTER TABLE recovery_requests ADD COLUMN project TEXT")
+            if not any(row["name"] == "projects" for row in db.execute("PRAGMA table_info(recovery_builder)")):
+                db.execute("ALTER TABLE recovery_builder ADD COLUMN projects TEXT NOT NULL DEFAULT '[]'")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+            for name, definition in (
+                ("error", "TEXT"),
+                ("wire_bytes", "INTEGER"),
+                ("retransmit_bytes", "INTEGER"),
+                ("sent_ranges", "TEXT NOT NULL DEFAULT '[]'"),
+            ):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {definition}")
             job = self.active_job(db)
             self.offers = self.load_offers(db, job["version"]) if job else {}
 
@@ -143,7 +163,8 @@ class OtaConsole:
             raise OtaConflict("VERSION_NOT_ABOVE_FLOOR")
         now = utc_now()
         job = db.execute(
-            "INSERT INTO jobs(version, status, created_at, updated_at) VALUES (?, 'waiting', ?, ?)",
+            """INSERT INTO jobs(version, status, created_at, updated_at, wire_bytes, retransmit_bytes)
+               VALUES (?, 'waiting', ?, ?, 0, 0)""",
             (version, now, now),
         )
         db.commit()
@@ -163,39 +184,114 @@ class OtaConsole:
         return status
 
     @staticmethod
-    def recovery_versions(db):
-        builder = db.execute("SELECT versions FROM recovery_builder WHERE seen>?", (int(time()) - 20,)).fetchone()
-        return json.loads(builder["versions"]) if builder else []
+    def builder_options(db):
+        builder = db.execute(
+            "SELECT versions, projects FROM recovery_builder WHERE seen>?", (int(time()) - 20,)).fetchone()
+        return (json.loads(builder["versions"]), json.loads(builder["projects"])) if builder else ([], [])
 
     def request_recovery(self, source):
         if type(source) is not int or not 1 <= source <= 0xffffffff:
             raise ValueError("INVALID_VERSION")
+        return self.request_build(source)
+
+    def request_build(self, source=CURRENT_SOURCE, project=None):
         with self.database() as db:
             if self.active_job(db):
                 raise OtaConflict("UPGRADE_IN_PROGRESS")
+            if self.settings_status() and self.settings_update["status"] == "pending":
+                raise OtaConflict("SETTINGS_PENDING")
             latest = self.recovery_status(db)
             if latest and latest["status"] in ("queued", "building"):
                 raise OtaConflict("RECOVERY_IN_PROGRESS")
-            if source not in self.recovery_versions(db):
-                raise OtaConflict("RECOVERY_SOURCE_UNAVAILABLE")
-            if not db.execute("SELECT 1 FROM releases WHERE version=?", (source,)).fetchone():
+            versions, projects = self.builder_options(db)
+            if source not in versions:
+                raise OtaConflict("BUILDER_OFFLINE" if source == CURRENT_SOURCE
+                                  else "RECOVERY_SOURCE_UNAVAILABLE")
+            if source == CURRENT_SOURCE and (project is not None or projects):
+                if project is None and len(projects) == 1:
+                    project = projects[0]
+                if project not in projects:
+                    raise OtaConflict("INVALID_BUILD_PROJECT")
+            if source != CURRENT_SOURCE and not db.execute(
+                    "SELECT 1 FROM releases WHERE version=?", (source,)).fetchone():
                 raise ValueError("UNKNOWN_VERSION")
             db.execute("DELETE FROM recovery_requests")
-            request = db.execute("""INSERT INTO recovery_requests(id, source, status, deadline)
-                                    VALUES (?, ?, 'queued', ?)""",
-                                 (latest["id"] + 1 if latest else 1, source, int(time()) + 60))
+            request = db.execute("""INSERT INTO recovery_requests(id, source, status, deadline, project)
+                                    VALUES (?, ?, 'queued', ?, ?)""",
+                                 (latest["id"] + 1 if latest else 1, source, int(time()) + 60, project))
             return {"id": request.lastrowid}
 
-    def claim_recovery(self, versions, local_max):
+    def settings_status(self):
+        update = self.settings_update
+        if update and update["status"] == "pending" and update["deadline"] <= time():
+            update["status"] = "timeout"
+        return update
+
+    def request_settings(self, data):
+        project = data.get("project")
+        paths = {key: data.get(key) for key in ("project_root", "output_dir")}
+        if (type(project) is not str or any(type(path) is not str or len(path) > 512
+                or (path and not path.isprintable()) for path in paths.values()) or not paths["project_root"]):
+            raise ValueError("INVALID_SETTINGS")
+        with self.database() as db:
+            if time() - self.settings_seen >= 20:
+                raise OtaConflict("BUILDER_OFFLINE")
+            if project not in self.settings_profiles:
+                raise OtaConflict("INVALID_BUILD_PROJECT")
+            if self.active_job(db):
+                raise OtaConflict("UPGRADE_IN_PROGRESS")
+            build = self.recovery_status(db)
+            if build and build["status"] in ("queued", "building"):
+                raise OtaConflict("RECOVERY_IN_PROGRESS")
+            last = self.settings_status()
+            if last and last["status"] == "pending":
+                raise OtaConflict("SETTINGS_PENDING")
+            update_id = token_hex(8)
+            self.settings_update = dict(paths, id=update_id, project=project, status="pending", deadline=time() + 30)
+            return {"id": update_id}
+
+    def sync_settings(self, profiles, result):
+        if (not isinstance(profiles, dict) or len(profiles) > 8 or any(
+            not 1 <= len(name) <= 40 or not isinstance(paths, dict)
+            or set(paths) != {"project_root", "output_dir"}
+            or any(type(path) is not str or len(path) > 512 for path in paths.values())
+            for name, paths in profiles.items()
+        )):
+            raise ValueError("INVALID_SETTINGS")
+        with self.lock:
+            self.settings_profiles, self.settings_seen = profiles, time()
+            update = self.settings_status()
+            if not update or update["status"] != "pending" or update["project"] not in profiles:
+                return None
+            if result is not None:
+                if (not isinstance(result, dict) or result.get("id") != update["id"]
+                        or result.get("status") not in ("saved", "path", "project", "write")):
+                    raise ValueError("INVALID_SETTINGS_RESULT")
+                update["status"] = result["status"]
+                return None
+            return {key: value for key, value in update.items() if key not in ("deadline", "status")}
+
+    def claim_recovery(self, versions, local_max, current=False, projects=None):
+        if projects is None:
+            projects = []
         if (not isinstance(versions, list) or len(versions) > 128
                 or any(type(v) is not int or not 1 <= v <= 0xffffffff for v in versions)
-                or type(local_max) is not int or not 0 <= local_max <= 0xffffffff):
+                or type(local_max) is not int or not 0 <= local_max <= 0xffffffff
+                or type(current) is not bool
+                or not isinstance(projects, list) or len(projects) > 8
+                or any(type(name) is not str or not 1 <= len(name) <= 40 or not name.isprintable()
+                       for name in projects)
+                or len(projects) != len(set(projects))):
             raise ValueError("INVALID_BUILDER")
+        if current:
+            versions = [CURRENT_SOURCE, *versions]
         with self.database() as db:
             now = int(time())
-            db.execute("INSERT OR REPLACE INTO recovery_builder VALUES (1, ?, ?)", (json.dumps(versions), now))
+            db.execute("""INSERT OR REPLACE INTO recovery_builder(id, versions, seen, projects)
+                          VALUES (1, ?, ?, ?)""", (json.dumps(versions), now, json.dumps(projects)))
             request = self.recovery_status(db)
-            if not request or request["status"] != "queued" or request["source"] not in versions:
+            if (not request or request["status"] != "queued" or request["source"] not in versions
+                    or (request["project"] is not None and request["project"] not in projects)):
                 return None
             newest = db.execute("SELECT COALESCE(MAX(version), 0) FROM releases").fetchone()[0]
             floor = db.execute("SELECT floor FROM device WHERE id=1").fetchone()
@@ -206,13 +302,21 @@ class OtaConsole:
                 return None
             db.execute("UPDATE recovery_requests SET status='building', version=?, deadline=? WHERE id=?",
                        (version, now + RECOVERY_TIMEOUT, request["id"]))
-            return {"id": request["id"], "source": request["source"], "version": version}
+            assignment = {"id": request["id"], "source": request["source"], "version": version}
+            if request["project"] is not None:
+                assignment["project"] = request["project"]
+            return assignment
 
-    def finish_recovery(self, request_id, archive=None):
+    def finish_recovery(self, request_id, archive=None, *, built=None):
         with self.database() as db:
             request = self.recovery_status(db)
             if not request or request["id"] != request_id or request["status"] != "building":
                 raise OtaConflict("RECOVERY_NOT_ACTIVE")
+            if (request["source"] == CURRENT_SOURCE) != (built is not None):
+                raise ValueError("INVALID_BUILD_RESULT")
+            if built:
+                db.execute("UPDATE recovery_requests SET status='ready' WHERE id=?", (request_id,))
+                return None
             if archive is None:
                 db.execute("UPDATE recovery_requests SET status='failed', error='RECOVERY_BUILD_FAILED' WHERE id=?",
                            (request_id,))
@@ -247,17 +351,39 @@ class OtaConsole:
                     "history": [dict(job) for job in db.execute(
                         "SELECT version, slot, status, updated_at FROM jobs ORDER BY id DESC")],
                 }
+            sources, projects = self.builder_options(db)
+            settings = self.settings_status()
             return {
                 "device": dict(row) if row else None,
                 "recovery": self.recovery_status(db),
-                "recovery_versions": self.recovery_versions(db),
+                "builder_online": CURRENT_SOURCE in sources,
+                "builder_projects": projects,
+                "project_settings": self.settings_profiles if time() - self.settings_seen < 20 else {},
+                "settings_update": {key: settings[key] for key in ("id", "status")} if settings else None,
+                "recovery_versions": [version for version in sources if version != CURRENT_SOURCE],
                 "releases": [dict(row) for row in db.execute(
                     """SELECT releases.version, created_at, restored_from FROM releases
                        LEFT JOIN recovery_releases USING (version) ORDER BY releases.version DESC""")],
                 "jobs": [dict(row) for row in db.execute(
-                    """SELECT jobs.*, restored_from FROM jobs
+                    """SELECT id, jobs.version, status, slot, written, size, jobs.created_at, updated_at,
+                              error, wire_bytes, retransmit_bytes, restored_from FROM jobs
                        LEFT JOIN recovery_releases USING (version) ORDER BY id DESC LIMIT 30""")],
             }
+
+    def report_failure(self, data):
+        slot, key, error, offset = data["ab"], data["job"], data["err"], data["at"]
+        if (slot not in ("A", "B") or not isinstance(key, str) or len(key) != 16
+                or any(c not in "0123456789abcdef" for c in key) or not 0 < int(key, 16) < 2**63
+                or error not in DEVICE_ERRORS or type(offset) is not int or offset < 0):
+            raise ValueError("invalid_ota_failure")
+        with self.database() as db:
+            job = self.active_job(db)
+            if job and job["id"] == int(key, 16) and job["slot"] == slot and offset <= job["size"]:
+                db.execute("""UPDATE jobs SET status='failed', error=?, written=?, updated_at=?
+                              WHERE id=?""", (error, offset, utc_now(), job["id"]))
+                db.commit()
+                self.offers = {}
+        return f"OTA3 ACK {key}\n".encode("ascii")
 
     def reply(self, data, build_reply):
         with self.database() as db:
@@ -286,26 +412,39 @@ class OtaConsole:
                         WHERE id=?""", (status, now, status, job["id"]))
                     db.commit()
                     self.offers = {}
-                    return build_reply(data, {})
-                if job and reply.startswith(b"OTA3 META ") and job["slot"] is None:
-                    size = len(self.offers[slot][2].content)
-                    db.execute("UPDATE jobs SET slot=?, size=?, updated_at=? WHERE id=?",
-                               (slot, size, now, job["id"]))
+                    return build_reply(data, {}), None
+                if job and reply.startswith(b"OTA3 META "):
+                    if job["slot"] is None:
+                        size = len(self.offers[slot][2].content)
+                        db.execute("UPDATE jobs SET slot=?, size=?, updated_at=? WHERE id=?",
+                                   (slot, size, now, job["id"]))
+                    elif job["slot"] != slot:
+                        return build_reply(data, {}), None
+                    if data.get("diag") is True:
+                        reply = reply[:-1] + f" {job['id']:016x}\n".encode("ascii")
             elif job and slot == job["slot"] and reply.startswith(b"OTA3 0"):
                 # A request acknowledges bytes already written, while its reply only offers more.
                 offset = data["at"]
                 db.execute("UPDATE jobs SET status=?, written=?, updated_at=? WHERE id=?",
                            ("downloading", offset, now, job["id"]))
-            return reply
+                return reply, job["id"]
+            return reply, None
 
-    def batch_sent(self, data, reply, block_bytes):
-        if "at" not in data or not reply.startswith(b"OTA3 0"):
-            return
+    def batch_sent(self, job_id, requested, offset, frames, block_bytes):
         with self.database() as db:
-            job = self.active_job(db)
-            if (job and job["status"] == "downloading" and job["slot"] == data["ab"]
-                    and job["written"] == data["at"]
-                    and self.offers[data["ab"]][2].checksum == data["crc"]
-                    and data["at"] + reply.count(b"\n") * block_bytes >= job["size"]):
-                db.execute("UPDATE jobs SET status='confirming', updated_at=? WHERE id=?",
-                           (utc_now(), job["id"]))
+            job = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            end = min(job["size"], offset + frames.count(b"\n") * block_bytes)
+            ranges = json.loads(job["sent_ranges"])
+            repeated = sum(max(0, min(end, stop) - max(offset, start)) for start, stop in ranges)
+            merged = []
+            for start, stop in sorted(ranges + [[offset, end]]):
+                if merged and start <= merged[-1][1]:
+                    merged[-1][1] = max(stop, merged[-1][1])
+                else:
+                    merged.append([start, stop])
+            confirming = job["status"] == "downloading" and job["written"] == requested and end == job["size"]
+            db.execute("""UPDATE jobs SET wire_bytes=wire_bytes+?,
+                          retransmit_bytes=retransmit_bytes+?, sent_ranges=?,
+                          status=?, updated_at=? WHERE id=?""",
+                       (len(frames), repeated, json.dumps(merged), "confirming" if confirming else job["status"],
+                        utc_now() if confirming else job["updated_at"], job_id))

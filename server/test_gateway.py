@@ -1,4 +1,5 @@
 import http.client
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -175,6 +176,29 @@ class GatewayIntegrationTest(unittest.TestCase):
                 self.assertEqual(self.get(api_port, rs485_path)[1]["data"]["raw"], 253)
                 self.assertEqual(self.get(api_port, "/api/sensor/latest")[1], latest)
                 self.assertEqual(self.get(api_port, "/api/sensor/history?limit=30")[1], history)
+                first_key = "e123456789abcdef00000001"
+                next_key = "e123456789abcdef00000002"
+                reboot_key = "d123456789abcdef00000001"
+                # The initial connection disappears before the firmware reads its ACK.
+                with socket.create_connection(("127.0.0.1", dtu_port), timeout=5) as sock:
+                    first_queued = dict(sample, q=first_key, q_age=12000, temperature=23)
+                    sock.sendall(json.dumps(first_queued).encode() + b"\n")
+                with socket.create_connection(("127.0.0.1", dtu_port), timeout=5) as sock:
+                    with sock.makefile("rb") as replies:
+                        for queued in (first_queued, dict(first_queued, q_age=13000),
+                                       dict(sample, q=next_key, q_age=9000, temperature=24),
+                                       dict(sample, q=reboot_key, q_age=0, temperature=25)):
+                            sock.sendall(json.dumps(queued).encode() + b"\n")
+                            self.assertEqual(replies.readline(), f"TEL ACK {queued['q']}\n".encode())
+                        invalid = dict(sample, q=reboot_key, q_age=-1)
+                        sock.sendall(json.dumps(invalid).encode() + b"\n")
+                        self.assertEqual(json.loads(replies.readline())["code"], "INVALID_SAMPLE")
+                _, buffered = self.get(api_port, "/api/sensor/history?limit=30")
+                received = buffered["data"][len(history["data"]):]
+                self.assertEqual([entry["temperature"] for entry in received], [23, 24, 25])
+                times = [datetime.fromisoformat(entry["time"]) for entry in received]
+                self.assertEqual(times, sorted(times))
+                self.assertAlmostEqual((times[2] - times[1]).total_seconds(), 9, delta=1)
             finally:
                 self.stop_service(service)
 
